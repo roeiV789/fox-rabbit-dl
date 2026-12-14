@@ -1,0 +1,214 @@
+"""Meadow Lab. Run py main.py, or py main.py --headless --seconds 30."""
+
+from dataclasses import dataclass, replace
+
+
+@dataclass(frozen=True)
+class Config:
+    # ----- Map and population -----
+    map_source: int | str = 1  # 1..8, "random", "flat", or a .npy / .csv path
+    seed: int = 42
+    width: int = 256
+    height: int = 128
+    rabbits: int = 100
+    foxes: int = 10
+    food: int = 50
+    rabbit_limit: int = 400  # Safety bound for long experiments
+
+    # ----- Rules (distances in cells, time in simulated seconds) -----
+    rabbit_speed: float = 3.0
+    fox_speed: float = 4.0
+    vision: float = 25.0
+    catch_radius: float = 0.5
+    eat_radius: float = 0.8
+    meals_per_birth: int = 3
+    respawn_seconds: float = 1.5
+    fox_sprint_range: float = 10.0  # Chases faster at shorter distances
+    fox_cruise_fraction: float = 0.55
+    flee_range: float = 7.0  # Used only by the optional forage policy
+
+    # ----- Independent clocks and display -----
+    graphics: bool = True
+    seconds: float = 1000.0
+    physics_hz: int = 60
+    decision_hz: int = 5
+    fps: int = 60
+    speed: float = 1.0  # Display speed only
+    tile_size: int = 5
+    show_grid: bool = True
+    start_paused: bool = False
+
+    # ----- Policies and learning -----
+    rabbit_brain: str = "random"  # random | forage | neural
+    fox_brain: str = "chase"  # chase | random
+    learning: str = "none"  # none | evolution | rl | hybrid
+    history: int = 16
+    food_reward: float = 1.0
+    birth_reward: float = 3.0
+    death_reward: float = -3.0
+    learning_rate: float = 0.001
+    mutation_std: float = 0.01
+    exploration_std: float = 0.35
+    discount: float = 0.99
+    rollout_steps: int = 32
+    load_weights: str | None = None
+    save_weights: bool = True
+
+    # ----- Experiment output -----
+    save_results: bool = True
+    record_transitions: bool = False  # One JSON line per rabbit decision, can be large
+    output_dir: str = "runs"
+
+
+# No Pygame or PyTorch import is needed to run a normal headless experiment.
+def validate(c):
+    import math
+
+    for key, value in vars(c).items():
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{key} must be finite")
+    for key in (
+        "width",
+        "height",
+        "rabbits",
+        "rabbit_limit",
+        "meals_per_birth",
+        "physics_hz",
+        "decision_hz",
+        "fps",
+        "tile_size",
+        "history",
+        "rollout_steps",
+    ):
+        value = getattr(c, key)
+        if type(value) is not int or value < 1:
+            raise ValueError(f"{key} must be a positive integer")
+    for key in ("seed", "foxes", "food"):
+        if type(getattr(c, key)) is not int or getattr(c, key) < 0:
+            raise ValueError(f"{key} must be a nonnegative integer")
+    for key in ("seconds", "speed", "fox_sprint_range", "learning_rate", "exploration_std"):
+        if getattr(c, key) <= 0:
+            raise ValueError(f"{key} must be positive")
+    for key in (
+        "rabbit_speed",
+        "fox_speed",
+        "vision",
+        "eat_radius",
+        "catch_radius",
+        "respawn_seconds",
+        "mutation_std",
+        "flee_range",
+    ):
+        if getattr(c, key) < 0:
+            raise ValueError(f"{key} must be nonnegative")
+    if c.rabbits > c.rabbit_limit:
+        raise ValueError("rabbit_limit must be at least the initial rabbit count")
+    if c.decision_hz > c.physics_hz:
+        raise ValueError("decision_hz must be at most physics_hz")
+    if not (0 <= c.discount <= 1 and 0 <= c.fox_cruise_fraction <= 1):
+        raise ValueError("discount and fox_cruise_fraction must be between 0 and 1")
+    if c.rabbit_brain not in ("random", "forage", "neural") or c.fox_brain not in (
+        "random",
+        "chase",
+    ):
+        raise ValueError("Unknown brain. See Config in main.py")
+    if c.learning not in ("none", "rl", "evolution", "hybrid"):
+        raise ValueError("Unknown learning method")
+    if (c.learning != "none" or c.load_weights) and c.rabbit_brain != "neural":
+        raise ValueError("Learning and weight loading require rabbit_brain='neural' and a model")
+    if c.seed >= 2**63:
+        raise ValueError("seed must fit in a nonnegative signed 64-bit integer")
+
+
+def create_run(config, model_factory=None):
+    """Construct one experiment. A custom model factory can be injected by a notebook."""
+    from maps import world_map
+    from world import World
+
+    validate(config)
+    grid, title = world_map(config.map_source, config.width, config.height, config.seed)
+    return World(config, grid, title, model_factory)
+
+
+def run(config, model_factory=None):
+    while True:
+        result, again = _run_once(config, model_factory)
+        if not again:
+            return result
+
+
+def _run_once(config, model_factory):
+    world = create_run(config, model_factory)
+    reason = "interrupted"
+    try:
+        if config.graphics:
+            from viewer import play
+
+            reason = play(world)
+        else:
+            while not world.done:
+                world.step()
+            reason = world.done
+    finally:
+        result = world.finish(reason)
+    print(
+        f"{world.title} | {reason} | {world.time:.2f}s | "
+        f"rabbits {result['survivors']} | births {result['births']} | "
+        f"caught {result['caught']} | meals {result['meals']}"
+    )
+    if world.log.directory:
+        print("Results", world.log.directory.resolve())
+    return result, reason == "restart"
+
+
+def parse_args():
+    import argparse
+
+    p = argparse.ArgumentParser(description="Run the Meadow Lab predator-prey simulation.")
+    p.add_argument("--headless", action="store_true", help="Run as fast as possible without Pygame")
+    p.add_argument("--map", dest="map_source", help="1..8, random, flat, .npy or .csv")
+    p.add_argument("--seed", type=int)
+    p.add_argument("--seconds", type=float)
+    p.add_argument("--rabbits", type=int)
+    p.add_argument("--foxes", type=int)
+    p.add_argument("--food", type=int)
+    p.add_argument("--rabbit", dest="rabbit_brain", choices=("random", "forage", "neural"))
+    p.add_argument("--fox", dest="fox_brain", choices=("random", "chase"))
+    p.add_argument("--learning", choices=("none", "rl", "evolution", "hybrid"))
+    p.add_argument("--weights", dest="load_weights")
+    p.add_argument("--record", action="store_true", help="Log all rabbit decisions as JSONL")
+    p.add_argument("--no-save", action="store_true", help="Do not create any run files")
+    p.add_argument("--output-dir")
+    p.add_argument(
+        "--all-maps", action="store_true", help="Run eight separate headless evaluations"
+    )
+    args = vars(p.parse_args())
+    all_maps = args.pop("all_maps")
+    if args.pop("headless") or all_maps:
+        args["graphics"] = False
+    if args.pop("no_save"):
+        args["save_results"] = False
+    if args.pop("record"):
+        args["record_transitions"] = True
+    if args["map_source"] and args["map_source"].isdigit():
+        args["map_source"] = int(args["map_source"])
+    config = Config(**{k: v for k, v in args.items() if v is not None})
+    if all_maps and config.learning != "none":
+        p.error(
+            "--all-maps evaluates a fixed policy. Set --learning none and provide weights as needed"
+        )
+    return config, all_maps
+
+
+if __name__ == "__main__":
+    try:
+        config, batch = parse_args()
+        if batch:
+            for number in range(1, 9):
+                run(replace(config, map_source=number))
+        else:
+            run(config)
+    except KeyboardInterrupt:
+        print("Stopped.")
+    except (OSError, ValueError, ImportError, RuntimeError) as exc:
+        raise SystemExit(f"Meadow Lab: {exc}") from None

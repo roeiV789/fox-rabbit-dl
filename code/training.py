@@ -1,0 +1,194 @@
+"""Architecture-independent policy adapter, inheritance and Monte Carlo policy gradients.
+
+Only neural runs import torch. RL uses a shared policy. Hybrid uses a separate
+optimizer per rabbit. Neither the simulation nor the display depends on torch.
+"""
+
+from collections import defaultdict
+from copy import deepcopy
+from time import perf_counter
+
+from animals import Action
+from brain import FEATURE_COUNT
+
+
+class Trainer:
+    def __init__(self, config, model_factory=None):
+        if model_factory is None:
+            from rabbit_model import build_model
+
+            model_factory = build_model
+        try:
+            import torch
+        except ImportError as exc:
+            raise RuntimeError(
+                "Neural runs require PyTorch and a model in rabbit_model.py"
+            ) from exc
+
+        self.torch = torch
+        self.c = config
+        self.individual = config.learning in ("evolution", "hybrid")
+        self.learn = config.learning in ("rl", "hybrid")
+        self.generator = torch.Generator().manual_seed(config.seed)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(config.seed)
+            self.base = model_factory(feature_count=FEATURE_COUNT, history=config.history).cpu()
+        if config.load_weights:
+            weights = torch.load(config.load_weights, map_location="cpu", weights_only=True)
+            self.base.load_state_dict(weights)
+        # Keep stochastic layers disabled during both action sampling and likelihood replay.
+        self.base.eval()
+        self.models = {}
+        self.optimizers = {}
+        if not self.individual:
+            self._register(0, self.base)
+        self.buffers = defaultdict(list)
+        self.pending = {}
+        self.retired = {}
+        self.champion = None
+        self.best_rank = None
+        self.updates = 0
+        self.update_seconds = 0.0
+        self.intervals = 0
+
+    def _register(self, key, model):
+        self.models[key] = model
+        if self.learn:
+            self.optimizers[key] = self.torch.optim.Adam(
+                model.parameters(), lr=self.c.learning_rate
+            )
+
+    def add(self, uid, parent=None):
+        """Founders vary around the seed model. Children inherit the current parent."""
+        if not self.individual:
+            return
+        child = deepcopy(self.base if parent is None else self.models[parent])
+        with self.torch.no_grad():
+            for p in child.parameters():
+                if p.requires_grad:
+                    noise = self.torch.randn(p.shape, dtype=p.dtype, generator=self.generator)
+                    p.add_(noise, alpha=self.c.mutation_std)
+        self._register(uid, child)
+
+    def _means(self, key, windows):
+        torch = self.torch
+        x = torch.zeros((len(windows), self.c.history, FEATURE_COUNT), dtype=torch.float32)
+        valid = torch.zeros(x.shape[:2], dtype=torch.bool)
+        for i, window in enumerate(windows):
+            x[i, -len(window) :] = torch.as_tensor(window, dtype=x.dtype)
+            valid[i, -len(window) :] = True
+        outputs = self.models[key](x, valid)
+        if (
+            not isinstance(outputs, torch.Tensor)
+            or outputs.shape != (len(windows), 2)
+            or not outputs.is_floating_point()
+            or not torch.isfinite(outputs).all()
+        ):
+            raise ValueError("Model must return a finite floating tensor of shape [batch, 2]")
+        return outputs
+
+    def actions(self, windows):
+        """Sample on-policy in unconstrained coordinates, then map to legal actions."""
+        torch = self.torch
+        ids = list(windows)
+        if not ids:
+            return {}
+        with torch.no_grad():
+            if self.individual:
+                means = torch.cat([self._means(uid, [windows[uid]]) for uid in ids])
+            else:
+                means = self._means(0, list(windows.values()))
+            raw = means
+            if self.learn:
+                noise = torch.randn(means.shape, generator=self.generator)
+                raw = means + self.c.exploration_std * noise
+            speeds = self.c.rabbit_speed * raw[:, 0].sigmoid()
+            turns = 180.0 * raw[:, 1].tanh()
+            if self.learn:
+                for uid, latent in zip(ids, raw.tolist()):
+                    self.pending[uid] = (windows[uid], latent)
+            return {
+                uid: Action(speed, turn)
+                for uid, speed, turn in zip(ids, speeds.tolist(), turns.tolist())
+            }
+
+    def outcome(self, uid, reward):
+        if self.learn:
+            window, latent = self.pending.pop(uid)
+            self.buffers[uid].append((window, latent, reward))
+
+    def retire(self, uid, rank):
+        """Release a dead rabbit only after its last transition has been handled."""
+        if self.individual:
+            self.retired[uid] = rank
+
+    def _update(self, key, ids):
+        """Truncated REINFORCE, with no bootstrap and separate returns per trajectory."""
+        torch = self.torch
+        windows, samples, returns = [], [], []
+        for uid in ids:
+            value = 0.0
+            for window, latent, reward in reversed(self.buffers.pop(uid, [])):
+                value = reward + self.c.discount * value
+                windows.append(window)
+                samples.append(latent)
+                returns.append(value)
+        if not windows:
+            return
+        means = self._means(key, windows)
+        distribution = torch.distributions.Normal(means, self.c.exploration_std)
+        logp = distribution.log_prob(torch.tensor(samples)).sum(dim=-1)
+        loss = -(logp * torch.tensor(returns, dtype=logp.dtype)).mean()
+        if not torch.isfinite(loss):
+            raise ValueError("Non-finite policy loss")
+        optimizer = self.optimizers[key]
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.models[key].parameters(), 1.0, error_if_nonfinite=True)
+        optimizer.step()
+        self.updates += 1
+
+    def _consider(self, uid, rank):
+        if (
+            self.c.save_results
+            and self.c.save_weights
+            and (self.best_rank is None or rank > self.best_rank)
+        ):
+            self.best_rank = rank
+            self.champion = deepcopy(self.models[uid].state_dict())
+
+    def end_interval(self, final=False):
+        """Only update after every action drawn from the previous policy has closed."""
+        if self.pending:
+            raise RuntimeError("An action is missing its reward")
+        start = perf_counter()
+        self.intervals += 1
+        flush = final or self.intervals >= self.c.rollout_steps
+        if self.learn:
+            if self.individual:
+                for uid in list(self.buffers):
+                    if flush or uid in self.retired:
+                        self._update(uid, [uid])
+            elif flush:
+                self._update(0, list(self.buffers))
+        if flush:
+            self.intervals = 0
+        for uid, rank in self.retired.items():
+            self._consider(uid, rank)
+            del self.models[uid]
+            self.optimizers.pop(uid, None)
+        self.retired.clear()
+        self.update_seconds += perf_counter() - start
+
+    def save(self, directory, ranks):
+        """Write a weights-only warm start. No environment or optimizer is serialized."""
+        if directory is None or not self.c.save_weights:
+            return
+        if self.individual:
+            for uid, rank in ranks.items():
+                self._consider(uid, rank)
+            weights = self.champion
+        else:
+            weights = self.base.state_dict()
+        if weights is not None:
+            self.torch.save(weights, directory / "weights.pt")

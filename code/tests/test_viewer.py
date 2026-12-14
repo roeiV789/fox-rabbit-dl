@@ -1,0 +1,62 @@
+import os
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+import pygame as pg
+
+from main import Config, create_run
+from run_map import MapViewer
+from viewer import View, font, play
+
+
+class ViewerTests(unittest.TestCase):
+    def setUp(self):
+        pg.display.init()
+        pg.font.init()
+        self.w = create_run(Config(rabbits=12, foxes=3, food=20, save_results=False, seconds=2))
+
+    def tearDown(self):
+        self.w.finish()
+        font.cache_clear()
+        pg.quit()
+
+    def test_click_zoom_and_step(self):
+        v = View(self.w)
+        a = self.w.sim.rabbits[0]
+        v.click(v.point(a.position))
+        self.assertIs(a, v.selected)
+        v.click(v.buttons["Pause"].center)
+        self.assertTrue(v.paused)
+        v.command("Step")
+        self.assertEqual(self.w.tick, 1)
+        state = [(a.position, a.inputs) for a in self.w.sim.animals]
+        v.command("Grid")
+        v.command(4)
+        for pos in (v.field.center, v.field.topleft, (v.field.right - 1, v.field.bottom - 1)):
+            v.magnify(pos, 1)
+            v.pan(3000, -5000)
+            v.pan(-6000, 9000)
+            v.draw()
+        v.command("Fit")
+        v.draw()
+        self.assertEqual(state, [(a.position, a.inputs) for a in self.w.sim.animals])
+        self.assertEqual(self.w.tick, 1)
+        self.assertEqual(v.zoom, 1)
+
+    def test_real_event_loop(self):
+        keys = [pg.event.Event(pg.KEYDOWN, key=key) for key in (pg.K_SPACE, pg.K_g, pg.K_PERIOD)]
+        with patch("pygame.event.get", side_effect=[keys, [pg.event.Event(pg.QUIT)]]):
+            self.assertEqual(play(self.w), "closed")
+        self.assertEqual(self.w.tick, 1)
+
+    def test_existing_map_browser(self):
+        browser = MapViewer()
+        browser.draw()
+        browser.open(8)
+        browser.command("Beach")
+        browser.command("Grid")
+        browser.new(93)
+        browser.draw((400, 400))
