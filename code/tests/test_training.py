@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from brain import FEATURE_COUNT
 from main import Config, create_run
 from training import Trainer
 
@@ -59,7 +60,7 @@ class LearningTests(unittest.TestCase):
             seconds=0.4,
             graphics=False,
         )
-        self.window = ((1.0,) * 12,)
+        self.window = ((1.0,) * FEATURE_COUNT,)
 
     def test_no_model_selected(self):
         with self.assertRaisesRegex(RuntimeError, "rabbit_model"):

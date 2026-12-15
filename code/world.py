@@ -61,7 +61,8 @@ class World:
         self.in_interval = False
         # Subdivide fast steps for contact detection. Terrain motion checks every edge.
         radii = [r for r in (c.catch_radius, c.eat_radius) if r > 0]
-        distance = (c.rabbit_speed + c.fox_speed) / c.physics_hz
+        fox_speed = c.fox_chase_speed if c.fox_brain == 'chase' else c.fox_speed
+        distance = (c.rabbit_speed + fox_speed) / c.physics_hz
         self.parts = max(1, math.ceil(distance / min(radii, default=1.0)))
         self.next_uid = 1
         self.lives = {}
@@ -81,7 +82,7 @@ class World:
         foxes = []
         for i, pos in enumerate(positions[c.rabbits : c.rabbits + c.foxes]):
             rng = Random(f"fox/{c.seed}/{i}")
-            foxes.append(Fox(*pos, heading_deg=rng.uniform(0, 360), max_speed=c.fox_speed, rng=rng))
+            foxes.append(Fox(*pos, heading_deg=rng.uniform(0, 360), max_speed=fox_speed, rng=rng))
         self.fox_ids = {f: i + 1 for i, f in enumerate(foxes)}
         self.sim = Simulation(rabbits + foxes, self.grid, positions[c.rabbits + c.foxes :])
         self.log = RunLog(c, title, self.grid)
@@ -119,7 +120,7 @@ class World:
             info.raw = rabbit.inputs.as_vector()
             windows[info.uid] = info.brain.observe(rabbit)
             info.since = self.time
-        commands = decide(self.sim.animals, self.c)
+        commands = decide(self.sim.animals, self.c, self.sim.terrain)
         if self.trainer:
             actions = self.trainer.actions(windows)
             for rabbit, info in self.lives.items():
@@ -171,29 +172,6 @@ class World:
             occupied.add(p)
         self.sim.food = tuple(points)
 
-    def _on_land_between(self, p, q):
-        """Block bites across a sea cell or diagonally between isolated islands."""
-        x, y = p
-        dx, dy = q[0] - x, q[1] - y
-        col, row = math.floor(x), math.floor(y)
-        to_col, to_row = math.floor(q[0]), math.floor(q[1])
-        sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
-        land = self.sim.terrain.is_land
-        while (col, row) != (to_col, to_row):
-            tx = (col + (sx > 0) - x) / dx if col != to_col else math.inf
-            ty = (row + (sy > 0) - y) / dy if row != to_row else math.inf
-            if tx <= ty + 1e-12:
-                if not land(col + sx, row):
-                    return False
-                if abs(tx - ty) <= 1e-12 and not land(col, row + sy):
-                    return False
-                col += sx
-            if ty <= tx + 1e-12:
-                row += sy
-                if not land(col, row):
-                    return False
-        return True
-
     def _interact(self):
         sim, c = self.sim, self.c
         rabbits, foxes, food = sim.rabbits, sim.foxes, sim.food
@@ -205,7 +183,7 @@ class World:
         # Resolve captures before food. Each rabbit can die once, each carrot has one owner.
         for i, j in contacts(positions, predators, c.catch_radius):
             a, fox = rabbits[i], foxes[j]
-            if a in removed or not self._on_land_between(a.position, fox.position):
+            if a in removed or not sim.terrain.clear_path(a.position, fox.position):
                 continue
             info = self.lives.pop(a)
             removed.add(a)
@@ -218,12 +196,13 @@ class World:
 
         for i, j in contacts(positions, np.asarray(food), c.eat_radius):
             a = rabbits[i]
-            if a in removed or j in eaten or not self._on_land_between(a.position, food[j]):
+            if a in removed or j in eaten or not sim.terrain.clear_path(a.position, food[j]):
                 continue
             info = self.lives[a]
             if info.action is None:
                 continue  # Newborns start foraging with their first decision.
             info.meals += 1
+            a.inputs = a.inputs._replace(carrots_eaten=info.meals % c.meals_per_birth)
             eaten.add(j)
             self._reward(info, c.food_reward)
             self.log.event(self.time, "meal", info.uid, food[j])

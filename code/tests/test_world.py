@@ -64,7 +64,7 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
         self.assertTrue(all(map(math.isfinite, vector)))
         self.assertEqual(vector[2:8], (0.5, 1, 0, 0, 0, 0))
         self.assertAlmostEqual(vector[0], -1)
-        self.assertEqual(vector[-2:], (1, 1))
+        self.assertEqual(vector[-3:], (1, 1, 0))
         a = create_run(replace(self.c, foxes=0, history=2))
         while not a.done:
             a.step()
@@ -73,14 +73,62 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
         self.assertIsNot(i.brain.history, j.brain.history)
         a.finish()
 
+    def test_crowded_foxes_split_reproducibly(self):
+        def run_pack():
+            world = create_run(replace(self.c, rabbits=1, foxes=6, food=0))
+            rabbit = world.sim.rabbits[0]
+            rabbit.x, rabbit.y = 18.5, 6.5
+            for fox in world.sim.foxes:
+                fox.x, fox.y = 4.5, 6.5
+            for _ in range(world.c.physics_hz):
+                world.step()
+            positions = [fox.position for fox in world.sim.foxes]
+            world.finish()
+            return positions
+
+        positions = run_pack()
+        self.assertEqual(positions, run_pack())
+        self.assertTrue(all(x > 4.5 for x, y in positions))
+        self.assertGreater(max(y for x, y in positions) - min(y for x, y in positions), 1)
+
+    def test_crowded_foxes_keep_direct_course_on_narrow_land(self):
+        world = World(replace(self.c, rabbits=1, foxes=2, food=0),
+                      [[0] * 14, [2] * 14, [0] * 14])
+        rabbit = world.sim.rabbits[0]
+        rabbit.x, rabbit.y = 12.5, 1.5
+        for fox in world.sim.foxes:
+            fox.x, fox.y = 1.5, 1.5
+        # Any sideways turn here crosses the shore within one decision.
+        config = replace(world.c, decision_hz=1)
+        world.sim.update_inputs()
+        for fox in world.sim.foxes:
+            action = chase(fox, config, world.sim.foxes, world.sim.terrain)
+            self.assertEqual(action.turn_deg, fox.inputs.rabbit.direction_deg)
+            fox.inputs = FoxInputs(Target(10, 0.9))
+            self.assertEqual(chase(fox, config, world.sim.foxes).turn_deg, 10)
+        world.finish()
+
     def test_fox_chases_faster_when_close(self):
-        f = Fox(0, 0)
-        f.inputs = FoxInputs(Target(-20, 15))
-        far = chase(f, self.c)
-        f.inputs = FoxInputs(Target(-20, 3))
-        close = chase(f, self.c)
-        self.assertGreater(close.speed, far.speed)
-        self.assertEqual(close.turn_deg, -20)
+        for rabbit_speed in (3.0, 4.0):
+            world = create_run(replace(self.c, rabbit_speed=rabbit_speed, decision_hz=10))
+            fox = world.sim.foxes[0]
+            self.assertAlmostEqual(fox.max_speed, 1.5 * rabbit_speed)
+            for distance, ratio in [(15, 0.8), (10, 0.8), (7.5, 0.9), (5, 1.0), (3, 1.25), (1, 1.5), (0.8, 1.5)]:
+                fox.inputs = FoxInputs(Target(-20, distance))
+                action = chase(fox, world.c)
+                self.assertAlmostEqual(action.speed, ratio * rabbit_speed)
+                self.assertEqual(action.turn_deg, -20)
+            world.finish()
+
+    def test_custom_fox_speed_curve(self):
+        c = replace(self.c, fox_sprint_range=14, fox_match_distance=6,
+                    fox_close_distance=2, fox_cruise_fraction=0.6, fox_sprint_multiplier=1.8)
+        world = create_run(c)
+        fox = world.sim.foxes[0]
+        for distance, ratio in [(14, 0.6), (10, 0.8), (6, 1.0), (4, 1.4), (2, 1.8)]:
+            fox.inputs = FoxInputs(Target(0, distance))
+            self.assertAlmostEqual(chase(fox, c).speed, ratio * c.rabbit_speed)
+        world.finish()
 
     def test_only_one_rabbit_owns_a_meal_and_respawn_is_delayed(self):
         a = create_run(replace(self.c, foxes=0, rabbit_speed=0, respawn_seconds=0.5))
@@ -106,12 +154,42 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
             a.sim.set_food([parent.position])
             a.step()
             self.assertEqual(a.log.births, int(i >= 2))
+            a.sim.update_inputs()
+            expected = (i + 1) % 3
+            self.assertEqual(parent.inputs.carrots_eaten, expected)
+            self.assertEqual(parent.inputs.as_vector()[-1], expected)
+            self.assertEqual(encode(parent.inputs, parent.vision_range)[-1], expected)
         child = a.sim.rabbits[1]
+        self.assertEqual(child.inputs.carrots_eaten, 0)
         self.assertEqual(a.lives[child].parent, a.lives[parent].uid)
         self.assertEqual(a.lives[child].generation, 1)
         self.assertEqual(len(a.lives[child].brain.history), 0)
         self.assertEqual(a.lives[parent].total_reward, 6 * self.c.food_reward + self.c.birth_reward)
         a.finish()
+
+    def test_fox_wanders_until_rabbit_is_visible(self):
+        world = World(replace(self.c, rabbits=1, food=0), [[2, 0, 2], [2, 2, 2]])
+        rabbit, fox = world.sim.animals
+        rabbit.x, rabbit.y = 2.5, 0.5
+        fox.x, fox.y, fox.heading_deg = 0.5, 0.5, 90
+        turns = []
+        for _ in range(2):
+            world.sim.update_inputs()
+            self.assertTrue(math.isinf(fox.inputs.rabbit.distance))
+            action = chase(fox, world.c)
+            self.assertAlmostEqual(action.speed, 2.4)
+            self.assertLessEqual(abs(action.turn_deg), 25)
+            turns.append(action.turn_deg)
+            fox.apply_action(action)
+            world.sim.advance(1 / world.c.decision_hz)
+        self.assertNotEqual(*turns)
+        self.assertGreater(fox.y, 1)
+        rabbit.y = 1.5
+        world.sim.update_inputs()
+        pursuit = chase(fox, world.c)
+        self.assertEqual(pursuit.turn_deg, fox.inputs.rabbit.direction_deg)
+        self.assertGreater(pursuit.speed, 2.4)
+        world.finish()
 
     def test_no_capture_or_food_through_water(self):
         c = replace(
@@ -123,7 +201,7 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
         a.step()
         self.assertTrue(a.sim.rabbits)
         self.assertEqual(a.log.meals, 0)
-        self.assertFalse(a._on_land_between(r.position, f.position))
+        self.assertFalse(a.sim.terrain.clear_path(r.position, f.position))
         a.finish()
 
     def test_capture_has_priority_and_is_terminal(self):
@@ -174,7 +252,7 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
             self.assertEqual(len(rows), 4)
             self.assertTrue(json.loads(rows[-1])["truncated"])
             self.assertNotIn("Infinity", str(rows))
-            self.assertEqual(json.loads(rows[0])["observation"][-2:], [None, None])
+            self.assertEqual(json.loads(rows[0])["observation"][-3:], [None, None, 0])
             with (folder / "rabbits.csv").open() as f:
                 self.assertEqual(len(list(csv.DictReader(f))), 2)
             self.assertEqual(
@@ -224,6 +302,9 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
 
     def test_invalid_settings(self):
         for options in (
+            {"fox_match_distance": 10},
+            {"fox_close_distance": 5},
+            {"fox_sprint_multiplier": 0.9},
             {"history": 0},
             {"learning": "rl"},
             {"foxes": -1},

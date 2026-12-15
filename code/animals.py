@@ -32,9 +32,10 @@ class RabbitInputs(NamedTuple):
     food: Target = Target()
     rabbit: Target = Target()
     fox: Target = Target()
+    carrots_eaten: int = 0  # Progress in the current reproduction cycle.
 
     def as_vector(self) -> tuple[float, ...]:
-        return (*self.food, *self.rabbit, *self.fox)
+        return (*self.food, *self.rabbit, *self.fox, self.carrots_eaten)
 
 
 class FoxInputs(NamedTuple):

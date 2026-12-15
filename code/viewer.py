@@ -211,13 +211,13 @@ class View:
         canvas.blit(self.background, self.field)
         targets = self.inspect()
         for pos in self.w.sim.food:
-            icon = self.icons.get("food", max(12, round(1.5 * self.ppu)))
+            icon = self.icons.get("food", max(1, round(1.5 * self.ppu)))
             icon_pos = icon.get_rect(center=self.point(pos))
             canvas.blit(icon, icon_pos)
         for animal in self.w.sim.animals:
             x, y = self.point(animal.position)
             rabbit = isinstance(animal, Rabbit)
-            height = max(15, round(self.ppu * 2.25)) + (0 if rabbit else 2)
+            height = max(1, round(self.ppu * (2.25 if rabbit else 2.5)))
             left = 90 < animal.heading_deg < 270
             sprite = self.icons.get("rabbit" if rabbit else "fox", height, left)
             phase = self.w.time * 11 + (
@@ -226,7 +226,7 @@ class View:
             lift = round(0.12 * height * max(0, math.sin(phase))) if animal.speed else 0
             rect = sprite.get_rect(center=(x, y - lift))
             pg.draw.ellipse(
-                canvas, "#779955", (x - height // 2, y + height // 3, height, max(2, height // 5))
+                canvas, "#779955", (x - height // 2, y + height // 3, height, max(1, height // 5))
             )
             canvas.blit(sprite, rect)
         if targets:

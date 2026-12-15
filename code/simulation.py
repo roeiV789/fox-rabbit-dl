@@ -9,13 +9,13 @@ from collections.abc import Iterable
 from math import atan2, cos, degrees, floor, hypot, inf, isfinite, nextafter, radians, sin
 from random import Random
 
-from animals import Action, Animal, Fox, FoxInputs, Rabbit, RabbitInputs, Target
+from animals import Action, Animal, Fox, FoxInputs, Rabbit, Target
 
 Point = tuple[float, float]
 SEA, SAND, GRASS = 0, 1, 2
 
 
-def nearest(observer: Animal, positions: Iterable[Point], radius: float = inf) -> Target:
+def nearest(observer: Animal, positions: Iterable[Point], radius: float = inf, *, terrain=None) -> Target:
     """Return the nearest visible target. Equal distances keep the first candidate."""
     best = None
     best_distance = inf
@@ -23,6 +23,8 @@ def nearest(observer: Animal, positions: Iterable[Point], radius: float = inf) -
         dx, dy = x - observer.x, y - observer.y
         distance = hypot(dx, dy)
         if distance <= radius and distance < best_distance:
+            if terrain is not None and not terrain.clear_path(observer.position, (x, y)):
+                continue
             best, best_distance = (dx, dy), distance
 
     if best is None:
@@ -57,6 +59,29 @@ class Terrain:
 
     def is_land(self, col: int, row: int) -> bool:
         return 0 <= col < self.width and 0 <= row < self.height and self.land[row][col]
+
+    def clear_path(self, p: Point, q: Point) -> bool:
+        """Check every crossed cell, including both sides of a diagonal corner."""
+        x, y = p
+        dx, dy = q[0] - x, q[1] - y
+        col, row = floor(x), floor(y)
+        to_col, to_row = floor(q[0]), floor(q[1])
+        sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
+        land = self.is_land
+        while (col, row) != (to_col, to_row):
+            tx = (col + (sx > 0) - x) / dx if col != to_col else inf
+            ty = (row + (sy > 0) - y) / dy if row != to_row else inf
+            if tx <= ty + 1e-12:
+                if not land(col + sx, row):
+                    return False
+                if abs(tx - ty) <= 1e-12 and not land(col, row + sy):
+                    return False
+                col += sx
+            if ty <= tx + 1e-12:
+                row += sy
+                if not land(col, row):
+                    return False
+        return True
 
     def check_position(self, animal: Animal) -> None:
         if not self.is_land(floor(animal.x), floor(animal.y)):
@@ -163,13 +188,14 @@ class Simulation:
         foxes = [f.position for f in self.foxes]
         for r in self.rabbits:
             others = (pos for other, pos in rabbits if other is not r)
-            r.inputs = RabbitInputs(
+            r.inputs = r.inputs._replace(
                 food=nearest(r, self.food, r.vision_range),
                 rabbit=nearest(r, others, r.vision_range),
                 fox=nearest(r, foxes, r.vision_range),
             )
         for f in self.foxes:
-            f.inputs = FoxInputs(rabbit=nearest(f, (pos for _, pos in rabbits)))
+            positions = (pos for _, pos in rabbits)
+            f.inputs = FoxInputs(rabbit=nearest(f, positions, terrain=self.terrain))
 
     def decide(self) -> dict[Animal, Action]:
         """Collect every action before applying any relative turn."""

@@ -8,24 +8,29 @@ class Config:
     # ----- Map and population -----
     map_source: int | str = 1  # 1..8, "random", "flat", or a .npy / .csv path
     seed: int = 42
-    width: int = 256
-    height: int = 128
+    width: int = 512
+    height: int = 256
     rabbits: int = 100
-    foxes: int = 10
+    foxes: int = 30
     food: int = 50
-    rabbit_limit: int = 400  # Safety bound for long experiments
+    rabbit_limit: int = 200  # Safety bound for long experiments
 
     # ----- Rules (distances in cells, time in simulated seconds) -----
     rabbit_speed: float = 3.0
-    fox_speed: float = 4.0
+    fox_speed: float = 4.0  # Random fox policy only
     vision: float = 25.0
-    catch_radius: float = 0.5
-    eat_radius: float = 0.8
+    catch_radius: float = 1
+    eat_radius: float = 1
     meals_per_birth: int = 3
     respawn_seconds: float = 1.5
-    fox_sprint_range: float = 10.0  # Chases faster at shorter distances
-    fox_cruise_fraction: float = 0.55
     flee_range: float = 7.0  # Used only by the optional forage policy
+
+    # ----- Fox chase speed (distances in tiles, speeds relative to rabbit_speed) -----
+    fox_sprint_range: float = 10.0  # At or beyond this distance, cruise
+    fox_match_distance: float = 5.0  # Match rabbit speed here
+    fox_close_distance: float = 1.0  # At or below this distance, sprint
+    fox_cruise_fraction: float = 0.8  # Far away and wandering
+    fox_sprint_multiplier: float = 1.5  # Close to prey
 
     # ----- Independent clocks and display -----
     graphics: bool = True
@@ -39,7 +44,7 @@ class Config:
     start_paused: bool = False
 
     # ----- Policies and learning -----
-    rabbit_brain: str = "random"  # random | forage | neural
+    rabbit_brain: str = "forage"  # random | forage | neural
     fox_brain: str = "chase"  # chase | random
     learning: str = "none"  # none | evolution | rl | hybrid
     history: int = 16
@@ -58,6 +63,10 @@ class Config:
     save_results: bool = True
     record_transitions: bool = False  # One JSON line per rabbit decision, can be large
     output_dir: str = "runs"
+
+    @property
+    def fox_chase_speed(self):
+        return self.fox_sprint_multiplier * self.rabbit_speed
 
 
 # No Pygame or PyTorch import is needed to run a normal headless experiment.
@@ -107,6 +116,10 @@ def validate(c):
         raise ValueError("decision_hz must be at most physics_hz")
     if not (0 <= c.discount <= 1 and 0 <= c.fox_cruise_fraction <= 1):
         raise ValueError("discount and fox_cruise_fraction must be between 0 and 1")
+    if not 0 <= c.fox_close_distance < c.fox_match_distance < c.fox_sprint_range:
+        raise ValueError("Require 0 <= fox_close_distance < fox_match_distance < fox_sprint_range")
+    if c.fox_sprint_multiplier < 1:
+        raise ValueError("fox_sprint_multiplier must be at least 1")
     if c.rabbit_brain not in ("random", "forage", "neural") or c.fox_brain not in (
         "random",
         "chase",

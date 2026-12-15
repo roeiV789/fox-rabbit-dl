@@ -9,19 +9,31 @@ from simulation import Simulation
 
 
 class Inputs(unittest.TestCase):
+    def test_fox_skips_blocked_prey_and_rechecks_after_movement(self):
+        fox = Fox(0.5, 0.5)
+        near, far = Rabbit(2.5, 0.5), Rabbit(0.5, 3.5)
+        sim = Simulation([fox, near, far], [[2, 0, 2]] + [[2, 2, 2]] * 3)
+        self.assertEqual(fox.inputs.rabbit, Target(90, 3))
+        far.x, far.y = 1.5, 1.5  # Diagonal touches a water corner.
+        sim.update_inputs()
+        self.assertEqual(fox.inputs.rabbit, Target())
+        near.x, near.y = 0.5, 1.5
+        sim.update_inputs()
+        self.assertEqual(fox.inputs.rabbit, Target(90, 1))
+
     def test_relative_bearing_and_order(self):
         rabbit = Rabbit(1, 1, heading_deg=90)
         fox = Fox(5, 1, heading_deg=180)
         other = Rabbit(-2, 1)
         Simulation([rabbit, fox, other], food=[(1, 5)])
-        self.assertEqual(rabbit.inputs.as_vector(), (0, 4, 90, 3, -90, 4))
+        self.assertEqual(rabbit.inputs.as_vector(), (0, 4, 90, 3, -90, 4, 0))
         self.assertEqual(fox.inputs.as_vector(), (0, 4))
 
     def test_missing_targets_and_self_exclusion(self):
         r, f = Rabbit(0, 0), Fox(1, 2)
         Simulation([r])
         Simulation([f])
-        self.assertEqual(r.inputs.as_vector(), (math.inf,) * 6)
+        self.assertEqual(r.inputs.as_vector(), (math.inf,) * 6 + (0,))
         self.assertEqual(f.inputs.as_vector(), (math.inf,) * 2)
 
     def test_distance_limit_and_fox_range(self):
@@ -42,7 +54,7 @@ class Inputs(unittest.TestCase):
         sim = Simulation(
             [r, Rabbit(2, 2), Rabbit(0, 1), Fox(0, 5), Fox(0, -3)], food=[(10, 0), (1, 0), (1, 4)]
         )
-        self.assertEqual(r.inputs.as_vector(), (0, 1, 90, 1, -90, 3))
+        self.assertEqual(r.inputs.as_vector(), (0, 1, 90, 1, -90, 3, 0))
         sim.set_food([])
         self.assertEqual(r.inputs.food, Target())
 

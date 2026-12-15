@@ -55,14 +55,17 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | Movement and interactions | Default | Meaning |
 |---|---|---|
 | `rabbit_speed` | `3.0` | Maximum rabbit speed in cells per simulated second. |
-| `fox_speed` | `4.0` | Maximum fox speed in cells per simulated second. |
+| `fox_speed` | `4.0` | Maximum speed for the random fox policy only. |
 | `vision` | `25.0` | Rabbit vision radius in cells. Fox sensing has no distance limit. |
 | `catch_radius` | `0.5` | Maximum capture distance in cells. |
 | `eat_radius` | `0.8` | Maximum distance to eat a carrot, in cells. |
 | `meals_per_birth` | `3` | Meals per rabbit required for each birth, subject to the population limit. |
 | `respawn_seconds` | `1.5` | Simulated seconds before an eaten carrot is replaced. |
-| `fox_sprint_range` | `10.0` | Distance in cells where a chasing fox begins to increase its speed. |
-| `fox_cruise_fraction` | `0.55` | Fraction of maximum speed used for distant prey. |
+| `fox_sprint_range` | `10.0` | Foxes chase the nearest rabbit with a straight path over land. When none is visible, they wander at cruising speed with random turns of up to 25° per decision. Acceleration starts at this distance. Speed changes linearly between the three distance settings. |
+| `fox_match_distance` | `5.0` | Distance where the fox matches rabbit maximum speed. |
+| `fox_close_distance` | `1.0` | Distance where the fox reaches full sprint speed, subject to the limit that prevents overshooting prey. |
+| `fox_sprint_multiplier` | `1.5` | Full sprint speed as a multiple of rabbit maximum speed. |
+| `fox_cruise_fraction` | `0.8` | Fraction of rabbit maximum speed used for distant prey. |
 | `flee_range` | `7.0` | Fox distance in cells that triggers escape in the `forage` policy. |
 
 | Timing and display | Default | Meaning |
@@ -80,7 +83,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | Controller and training settings currently in the code | Default | Meaning |
 |---|---|---|
 | `rabbit_brain` | `"random"` | Rabbit controller. Options are `random`, `forage` and `neural`. The neural option requires a model. |
-| `fox_brain` | `"chase"` | Fox controller. Options are `chase` and `random`. |
+| `fox_brain` | `"chase"` | Options are `chase` and `random`. Chasing foxes within 2 cells of each other vary their approach angles using the simulation seed. They aim directly at prey within 1 cell or when a detour would cross water. |
 | `learning` | `"none"` | Current mode selector. The experimental `evolution`, `rl` and `hybrid` options require a neural controller. |
 | `history` | `16` | Maximum observations retained per rabbit. |
 | `food_reward` | `1.0` | Reward assigned for eating a carrot. |
@@ -107,7 +110,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | [maps.py](maps.py) | `LAND_SMOOTHNESS = 1.0` controls the scale of terrain variation. `MIN_LAKE_FRACTION = 0.002` sets the area threshold for filling small enclosed lakes on enlarged random maps. |
 | [run_map.py](run_map.py) | The standalone browser uses `GRID_COLS = 256`, `GRID_ROWS = 128`, `TILE_SIZE = 5`, `SHOW_GRID = True`, `START_MAP = 1` and `FPS = 30`. |
 | [animals.py](animals.py) | Standalone animal defaults are `RABBIT_MAX_SPEED = 3.0`, `FOX_MAX_SPEED = 4.0` and `RABBIT_VISION_RANGE = 25.0`. The motion demo uses `DECISION_INTERVAL = 1.0`, `STEPS_PER_DECISION = 60` and `DEMO_SEED = 42`. |
-| [brain.py](brain.py) | `FEATURE_COUNT = 12` describes the current observation encoding. |
+| [brain.py](brain.py) | `FEATURE_COUNT = 13`. The last feature, `carrots_eaten`, counts meals in the current reproduction cycle (0, 1, 2, then back to 0 by default). |
 | [map_draw.py](map_draw.py) | `S = 10` is the internal pixel-art tile size. `COLORS`, `_PALETTE` and `_ART` hold the visual assets. |
 
 ## Map files

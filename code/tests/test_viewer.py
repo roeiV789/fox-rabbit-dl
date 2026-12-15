@@ -46,6 +46,22 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(self.w.tick, 1)
         self.assertEqual(v.zoom, 1)
 
+    def test_sprite_heights_follow_tiles_and_zoom(self):
+        for width, height in [(256, 128), (512, 256)]:
+            world = create_run(Config(map_source="flat", width=width, height=height,
+                                      rabbits=1, foxes=1, food=1, save_results=False))
+            view = View(world)
+            with patch.object(view.icons, "get", wraps=view.icons.get) as get:
+                for zoom in (False, True):
+                    if zoom:
+                        view.magnify(view.field.center, 1)
+                    get.reset_mock()
+                    view.draw_animals()
+                    sizes = {call.args[0]: call.args[1] for call in get.call_args_list}
+                    for kind, tiles in [("rabbit", 2.25), ("fox", 2.5), ("food", 1.5)]:
+                        self.assertAlmostEqual(sizes[kind], tiles * view.ppu, delta=0.5)
+            world.finish()
+
     def test_real_event_loop(self):
         keys = [pg.event.Event(pg.KEYDOWN, key=key) for key in (pg.K_SPACE, pg.K_g, pg.K_PERIOD)]
         with patch("pygame.event.get", side_effect=[keys, [pg.event.Event(pg.QUIT)]]):
