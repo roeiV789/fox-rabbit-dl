@@ -8,8 +8,11 @@ from collections import defaultdict
 from copy import deepcopy
 from time import perf_counter
 
-from animals import Action
+from animals import RABBIT_TURNS, Action
 from brain import FEATURE_COUNT
+
+# The network outputs one score (logit) per allowed turn. Rabbit speed is constant.
+ACTION_SIZE = len(RABBIT_TURNS)
 
 
 class Trainer:
@@ -50,6 +53,9 @@ class Trainer:
         self.updates = 0
         self.update_seconds = 0.0
         self.intervals = 0
+        # Optional observer, called with each training batch just before the update.
+        # Signature: on_batch(rabbits, windows, choices, rewards, returns). See batch_generator.py.
+        self.on_batch = None
 
     def _register(self, key, model):
         self.models[key] = model
@@ -70,7 +76,7 @@ class Trainer:
                     p.add_(noise, alpha=self.c.mutation_std)
         self._register(uid, child)
 
-    def _means(self, key, windows):
+    def _logits(self, key, windows):
         torch = self.torch
         x = torch.zeros((len(windows), self.c.history, FEATURE_COUNT), dtype=torch.float32)
         valid = torch.zeros(x.shape[:2], dtype=torch.bool)
@@ -80,42 +86,48 @@ class Trainer:
         outputs = self.models[key](x, valid)
         if (
             not isinstance(outputs, torch.Tensor)
-            or outputs.shape != (len(windows), 2)
+            or outputs.shape != (len(windows), ACTION_SIZE)
             or not outputs.is_floating_point()
             or not torch.isfinite(outputs).all()
         ):
-            raise ValueError("Model must return a finite floating tensor of shape [batch, 2]")
+            raise ValueError(
+                f"Model must return a finite floating tensor of shape [batch, {ACTION_SIZE}]"
+            )
         return outputs
 
     def actions(self, windows):
-        """Sample on-policy in unconstrained coordinates, then map to legal actions."""
+        """Pick one of the 8 turns per rabbit.
+
+        While learning, sample from the softmax of the logits (this is the exploration).
+        Otherwise take the highest-scoring turn, so frozen evaluation is deterministic.
+        """
         torch = self.torch
         ids = list(windows)
         if not ids:
             return {}
         with torch.no_grad():
             if self.individual:
-                means = torch.cat([self._means(uid, [windows[uid]]) for uid in ids])
+                logits = torch.cat([self._logits(uid, [windows[uid]]) for uid in ids])
             else:
-                means = self._means(0, list(windows.values()))
-            raw = means
+                logits = self._logits(0, list(windows.values()))
             if self.learn:
-                noise = torch.randn(means.shape, generator=self.generator)
-                raw = means + self.c.exploration_std * noise
-            speeds = self.c.rabbit_speed * raw[:, 0].sigmoid()
-            turns = 180.0 * raw[:, 1].tanh()
+                choices = torch.multinomial(logits.softmax(dim=-1), 1, generator=self.generator)
+                choices = choices.squeeze(1)
+            else:
+                choices = logits.argmax(dim=-1)
+            choices = choices.tolist()
             if self.learn:
-                for uid, latent in zip(ids, raw.tolist()):
-                    self.pending[uid] = (windows[uid], latent)
+                for uid, choice in zip(ids, choices):
+                    self.pending[uid] = (windows[uid], choice)
             return {
-                uid: Action(speed, turn)
-                for uid, speed, turn in zip(ids, speeds.tolist(), turns.tolist())
+                uid: Action(self.c.rabbit_speed, RABBIT_TURNS[choice])
+                for uid, choice in zip(ids, choices)
             }
 
     def outcome(self, uid, reward):
         if self.learn:
-            window, latent = self.pending.pop(uid)
-            self.buffers[uid].append((window, latent, reward))
+            window, choice = self.pending.pop(uid)
+            self.buffers[uid].append((window, choice, reward))
 
     def retire(self, uid, rank):
         """Release a dead rabbit only after its last transition has been handled."""
@@ -125,19 +137,23 @@ class Trainer:
     def _update(self, key, ids):
         """Truncated REINFORCE, with no bootstrap and separate returns per trajectory."""
         torch = self.torch
-        windows, samples, returns = [], [], []
+        rabbits, windows, choices, rewards, returns = [], [], [], [], []
         for uid in ids:
             value = 0.0
-            for window, latent, reward in reversed(self.buffers.pop(uid, [])):
+            for window, choice, reward in reversed(self.buffers.pop(uid, [])):
                 value = reward + self.c.discount * value
+                rabbits.append(uid)
                 windows.append(window)
-                samples.append(latent)
+                choices.append(choice)
+                rewards.append(reward)
                 returns.append(value)
         if not windows:
             return
-        means = self._means(key, windows)
-        distribution = torch.distributions.Normal(means, self.c.exploration_std)
-        logp = distribution.log_prob(torch.tensor(samples)).sum(dim=-1)
+        if self.on_batch is not None:
+            self.on_batch(rabbits, windows, choices, rewards, returns)
+        logits = self._logits(key, windows)
+        distribution = torch.distributions.Categorical(logits=logits)
+        logp = distribution.log_prob(torch.tensor(choices))
         loss = -(logp * torch.tensor(returns, dtype=logp.dtype)).mean()
         if not torch.isfinite(loss):
             raise ValueError("Non-finite policy loss")

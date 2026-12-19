@@ -45,6 +45,15 @@ class FoxInputs(NamedTuple):
         return tuple(self.rabbit)
 
 
+# Rabbits choose one of 8 relative turns (degrees, right is positive). Index 0 = straight.
+RABBIT_TURNS = (0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0)
+
+
+def snap_turn(turn_deg: float) -> float:
+    """Round any turn to the nearest allowed rabbit turn. -180 and 180 are the same turn."""
+    return min(RABBIT_TURNS, key=lambda t: abs((turn_deg - t + 180.0) % 360.0 - 180.0))
+
+
 class Action(NamedTuple):
     """The two values produced at one decision."""
 

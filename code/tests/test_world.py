@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from animals import Fox, FoxInputs, RabbitInputs, Target
+from animals import RABBIT_TURNS, Fox, FoxInputs, RabbitInputs, Target, snap_turn
 from brain import chase, encode
 from main import Config, create_run
 from maps import SEA, TERRAIN, world_map
@@ -315,3 +315,74 @@ assert not {'pygame','viewer','map_draw','torch','run_map'}.intersection(sys.mod
         ):
             with self.assertRaises(ValueError):
                 create_run(replace(self.c, **options))
+
+
+class ScopeDecisionTests(unittest.TestCase):
+    """Checks for the agreed scope: constant rabbit speed, flat map, carrot-only reward,
+    scaled meal count and the founder-only offspring metric."""
+
+    def setUp(self):
+        self.c = Config(
+            width=24, height=12, rabbits=3, foxes=1, food=3, seconds=2,
+            save_results=False, graphics=False,
+        )
+
+    def test_defaults(self):
+        c = Config()
+        self.assertEqual(c.map_source, "flat")
+        self.assertEqual((c.food_reward, c.birth_reward, c.death_reward), (1.0, 0.0, 0.0))
+        grid, title = world_map(c.map_source, 8, 4, 0)
+        self.assertFalse((grid[:, :, TERRAIN] == SEA).any())
+
+    def test_rabbits_always_move_at_full_speed(self):
+        for brain in ("random", "forage"):
+            with self.subTest(brain=brain):
+                w = create_run(replace(self.c, rabbit_brain=brain))
+                for _ in range(30):
+                    w.step()
+                    for rabbit in w.sim.rabbits:
+                        self.assertEqual(rabbit.speed, self.c.rabbit_speed)
+                        self.assertIn(rabbit.last_action.turn_deg, RABBIT_TURNS)
+                w.finish()
+
+    def test_turns_round_to_the_nearest_allowed_turn(self):
+        cases = {0: 0.0, 20: 0.0, 30: 45.0, -60: -45.0, 100: 90.0, 170: 180.0, -170: 180.0, -180: 180.0}
+        for turn, expected in cases.items():
+            with self.subTest(turn=turn):
+                self.assertEqual(snap_turn(turn), expected)
+
+    def test_default_run_length(self):
+        self.assertEqual(Config().seconds, 120.0)
+
+    def test_meal_count_is_scaled_in_the_network_input(self):
+        inp = RabbitInputs(carrots_eaten=2)
+        self.assertAlmostEqual(encode(inp, 10, meals_per_birth=3)[-1], 2 / 3)
+        w = create_run(replace(self.c, rabbits=1, foxes=0, rabbit_speed=0, respawn_seconds=3))
+        rabbit = w.sim.rabbits[0]
+        for _ in range(2):
+            w.sim.set_food([rabbit.position])
+            w.step()
+        w.step()  # Finish the interval so the next decision observes both meals.
+        for _ in range(w.c.physics_hz // w.c.decision_hz):
+            w.step()
+        self.assertAlmostEqual(w.lives[rabbit].brain.history[-1][-1], 2 / 3)
+        w.finish()
+
+    def test_direct_offspring_counts_founders_only(self):
+        w = create_run(
+            replace(self.c, rabbits=1, foxes=0, rabbit_speed=0, meals_per_birth=1,
+                    respawn_seconds=3, rabbit_limit=5)
+        )
+        founder = w.sim.rabbits[0]
+        w.sim.set_food([founder.position])
+        w.step()  # Founder eats and gives birth.
+        child = w.sim.rabbits[1]
+        for _ in range(w.c.physics_hz // w.c.decision_hz):
+            w.step()  # Child makes its first decision.
+        child.x += 5  # Born on top of its parent: move away so only the child reaches the carrot.
+        w.sim.set_food([child.position])
+        w.step()  # Child eats and gives birth to a grandchild.
+        result = w.finish()
+        self.assertEqual(result["births"], 2)
+        self.assertEqual(result["founder_offspring"], 1)
+        self.assertEqual(result["direct_offspring_per_founder"], 1.0)

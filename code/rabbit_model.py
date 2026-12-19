@@ -6,10 +6,12 @@ with keyword arguments feature_count and history. The module receives two tensor
     observations     float32  [batch, history, feature_count]
     valid_steps      bool     [batch, history]    True = real, False = left padding
 
-Return one floating-point tensor of shape [batch, 2]. These are unrestricted means
-in action space before speed sigmoid and turn tanh. The policy adapter handles
-scaling, exploration and learning. A model that uses only the newest observation
-can read observations[:, -1]. No sequence architecture or value head is required.
+Return one floating-point tensor of shape [batch, 8]: a score (logit) for each
+allowed turn in animals.RABBIT_TURNS (straight, +-45, +-90, +-135, 180 degrees).
+Rabbit speed is constant, so the model does not choose it. The policy adapter turns
+the scores into a choice: it samples from their softmax while learning and takes the
+highest score otherwise. A model that uses only the newest observation can read
+observations[:, -1]. No sequence architecture or value head is required.
 
 All modules run on CPU by default. Keep the forward pass deterministic in eval mode.
 """

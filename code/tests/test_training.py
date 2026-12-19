@@ -1,4 +1,4 @@
-"""Exercise the training math with two constant test values. There is no network."""
+"""Exercise the training math with constant turn scores (8 logits). There is no network."""
 
 import importlib.util
 import tempfile
@@ -18,7 +18,7 @@ class OutputFixture:
         import torch
 
         self.shape = (history, feature_count)
-        self.values = torch.zeros(2, requires_grad=True)
+        self.values = torch.zeros(8, requires_grad=True)
 
     def parameters(self):
         return [self.values]
@@ -69,7 +69,7 @@ class LearningTests(unittest.TestCase):
     def test_frozen_action_scaling_and_masks(self):
         t = Trainer(self.config, OutputFixture)
         a = t.actions({1: self.window, 2: self.window * 3})
-        self.assertEqual(a[1], (1.5, 0.0))
+        self.assertEqual(a[1], (3.0, 0.0))  # Constant speed, no turn
         self.assertEqual(a[2], a[1])
         self.assertFalse(t.pending)
 
@@ -135,7 +135,7 @@ class LearningTests(unittest.TestCase):
                     file = w.log.directory / "weights.pt"
                     self.assertTrue(Path(file).is_file())
                     frozen = Trainer(replace(self.config, load_weights=str(file)), OutputFixture)
-                    self.assertEqual(frozen.models[0].values.numel(), 2)
+                    self.assertEqual(frozen.models[0].values.numel(), 8)
 
     def test_extinction_flushes_terminal_rewards(self):
         for mode in ("rl", "hybrid"):

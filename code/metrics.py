@@ -15,6 +15,7 @@ class RunLog:
         self.directory = None
         self.files = ExitStack()
         self.births = self.caught = self.meals = self.decisions = 0
+        self.founder_births = 0  # Births by the starting rabbits only, no grandchildren
         self.brain_seconds = 0.0
         self.start = perf_counter()
         self.cpu_start = process_time()
@@ -68,6 +69,9 @@ class RunLog:
             self.meals += 1
         elif kind == "birth":
             self.births += 1
+            # Founders are created first, so they hold IDs 1..initial.
+            if uid <= self.initial:
+                self.founder_births += 1
         if self.directory:
             self.events.writerow((round(when, 6), kind, uid, other, *position))
 
@@ -134,6 +138,9 @@ class RunLog:
             "births": self.births,
             "offspring_per_rabbit": self.births / (self.initial + self.births),
             "offspring_per_founder": self.births / self.initial,
+            # Main comparison metric: direct offspring per starting rabbit.
+            "founder_offspring": self.founder_births,
+            "direct_offspring_per_founder": self.founder_births / self.initial,
             "caught": self.caught,
             "meals": self.meals,
             "rabbit_decisions": self.decisions,

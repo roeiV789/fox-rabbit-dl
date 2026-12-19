@@ -8,8 +8,12 @@ from animals import Action, Fox
 FEATURE_COUNT = 13
 
 
-def encode(inputs, vision):
-    """Food, another rabbit, fox, then the current carrot count. Each target contributes four finite features."""
+def encode(inputs, vision, meals_per_birth=1):
+    """Food, another rabbit, fox, then progress to the next birth.
+
+    Each target contributes four finite features. The last feature is carrots eaten
+    since the last birth divided by meals_per_birth, so it stays in [0, 1).
+    """
     features = []
     for angle, distance in (inputs.food, inputs.rabbit, inputs.fox):
         if not isfinite(distance):
@@ -18,18 +22,19 @@ def encode(inputs, vision):
             theta = radians(angle)
             scale = vision if 0 < vision < float("inf") else 1 + distance
             features.extend((sin(theta), cos(theta), min(1.0, distance / scale), 1.0))
-    features.append(inputs.carrots_eaten)
+    features.append(inputs.carrots_eaten / meals_per_birth)
     return tuple(features)
 
 
 class Brain:
     """One short observation history per rabbit, independent of its model's weights."""
 
-    def __init__(self, history):
+    def __init__(self, history, meals_per_birth=1):
         self.history = deque(maxlen=history)
+        self.meals_per_birth = meals_per_birth
 
     def observe(self, rabbit):
-        self.history.append(encode(rabbit.inputs, rabbit.vision_range))
+        self.history.append(encode(rabbit.inputs, rabbit.vision_range, self.meals_per_birth))
         return tuple(self.history)
 
 

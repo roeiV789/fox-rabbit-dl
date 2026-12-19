@@ -22,9 +22,12 @@ The final architecture and learning procedure are open research decisions. [brai
 | [simulation.py](simulation.py) | `nearest()` calculates relative bearings and distances. `Terrain` checks paths and reflects motion at water and map edges. `Simulation` manages the animals, food coordinates, sensing and continuous movement. It can also run on an unbounded plane without graphics. |
 | [world.py](world.py) | `World` manages spawning, decision timing, movement, captures, meals, carrot replacement, births and run termination. `Life` stores each rabbit's ID, parent, generation, memory and counters. The trainer connections are in `_choose()`, `_outcome()` and `_end_interval()`. |
 | [brain.py](brain.py) | `encode()` prepares observations. `Brain.observe()` maintains each rabbit's history. `decide()`, `forage()` and `chase()` provide the current random and rule-based behavior. |
-| [rabbit_model.py](rabbit_model.py) | Declares the model factory used by the trainer. The file contains no network implementation. |
+| [rabbit_model.py](rabbit_model.py) | Declares the model factory used by the trainer. The model returns 8 scores per rabbit, one for each allowed turn. The file contains no network implementation. |
 | [training.py](training.py) | Houses the current `Trainer` class, including model registration, action selection, experience storage, experimental updates, inheritance and weight storage. |
 | [metrics.py](metrics.py) | `RunLog` records events, population counts, individual rabbit histories, timing and summaries. `compare()` collects results from multiple runs into one CSV file. |
+| [splits.py](splits.py) | Train, validation and test runs: non-overlapping seed ranges (0–999, 1000–1049, 2000–2049) and carrot counts (train 30–70, test also 15 and 100). `train_runs(count, stream)` gives a fixed, repeatable list. |
+| [batch_generator.py](batch_generator.py) | RL training loop over many runs with **one** network: `train()` plays the training runs with a reused `Trainer`, logs every batch (`batches.csv`, optionally `.npz` arrays) and run (`runs.csv`), validates a frozen copy with `evaluate()` and saves `model_last.pt` / `model_best.pt`. Run `python batch_generator.py --help`. |
+| [placeholder_model.py](placeholder_model.py) | A stand-in network (one linear layer on the newest observation, starting at zero = random turns) until the real architecture is written in `rabbit_model.py`. |
 
 ### Maps and graphics
 
@@ -43,7 +46,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 
 | Map and population | Default | Meaning |
 |---|---|---|
-| `map_source` | `1` | Preset 1–8, `"random"`, `"flat"` or a path to a CSV or NPY map. |
+| `map_source` | `"flat"` | `"flat"` is an all-land open field with no sea. Also accepts preset 1–8, `"random"` or a path to a CSV or NPY map. |
 | `seed` | `42` | Seed for the run's random choices. Preset terrain has separate fixed seeds. |
 | `width` | `256` | Columns in a preset, random or flat map. Imported maps keep their dimensions. |
 | `height` | `128` | Rows in a preset, random or flat map. |
@@ -54,7 +57,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 
 | Movement and interactions | Default | Meaning |
 |---|---|---|
-| `rabbit_speed` | `3.0` | Maximum rabbit speed in cells per simulated second. |
+| `rabbit_speed` | `3.0` | Rabbit speed in cells per simulated second. It is constant: every rabbit policy chooses only the turn, and `World._choose()` sets the speed to this value and rounds the turn to the nearest of the 8 allowed turns in `animals.RABBIT_TURNS`. |
 | `fox_speed` | `4.0` | Maximum speed for the random fox policy only. |
 | `vision` | `25.0` | Rabbit vision radius in cells. Fox sensing has no distance limit. |
 | `catch_radius` | `0.5` | Maximum capture distance in cells. |
@@ -71,7 +74,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | Timing and display | Default | Meaning |
 |---|---|---|
 | `graphics` | `True` | Open the interactive viewer. Set to `False` for a headless run. |
-| `seconds` | `1000.0` | Maximum simulated duration. The run also ends if all rabbits die. |
+| `seconds` | `120.0` | Maximum simulated duration. The run also ends if all rabbits die. 120 s ends before the `forage` baseline fills `rabbit_limit` (about 165 s); revisit once trained rabbits exist. |
 | `physics_hz` | `60` | Movement ticks per simulated second. |
 | `decision_hz` | `5` | Decisions per simulated second. Cannot exceed `physics_hz`. |
 | `fps` | `60` | Target display frames per real second. |
@@ -87,11 +90,10 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | `learning` | `"none"` | Current mode selector. The experimental `evolution`, `rl` and `hybrid` options require a neural controller. |
 | `history` | `16` | Maximum observations retained per rabbit. |
 | `food_reward` | `1.0` | Reward assigned for eating a carrot. |
-| `birth_reward` | `3.0` | Additional reward assigned to the parent at birth. |
-| `death_reward` | `-3.0` | Reward assigned when a fox catches a rabbit. |
+| `birth_reward` | `0.0` | Additional reward assigned to the parent at birth. Off by default: births already follow from meals. |
+| `death_reward` | `0.0` | Reward assigned when a fox catches a rabbit. Off by default: being caught already ends all future meals. |
 | `learning_rate` | `0.001` | Optimizer step-size setting. |
 | `mutation_std` | `0.01` | Standard deviation of weight perturbations. |
-| `exploration_std` | `0.35` | Standard deviation of action exploration noise. |
 | `discount` | `0.99` | Discount factor for later rewards. |
 | `rollout_steps` | `32` | Decision intervals in the current update window. |
 | `load_weights` | `None` | Optional path to saved model weights. |
@@ -110,7 +112,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | [maps.py](maps.py) | `LAND_SMOOTHNESS = 1.0` controls the scale of terrain variation. `MIN_LAKE_FRACTION = 0.002` sets the area threshold for filling small enclosed lakes on enlarged random maps. |
 | [run_map.py](run_map.py) | The standalone browser uses `GRID_COLS = 256`, `GRID_ROWS = 128`, `TILE_SIZE = 5`, `SHOW_GRID = True`, `START_MAP = 1` and `FPS = 30`. |
 | [animals.py](animals.py) | Standalone animal defaults are `RABBIT_MAX_SPEED = 3.0`, `FOX_MAX_SPEED = 4.0` and `RABBIT_VISION_RANGE = 25.0`. The motion demo uses `DECISION_INTERVAL = 1.0`, `STEPS_PER_DECISION = 60` and `DEMO_SEED = 42`. |
-| [brain.py](brain.py) | `FEATURE_COUNT = 13`. The last feature, `carrots_eaten`, counts meals in the current reproduction cycle (0, 1, 2, then back to 0 by default). |
+| [brain.py](brain.py) | `FEATURE_COUNT = 13`. The last feature is progress to the next birth: meals in the current reproduction cycle divided by `meals_per_birth` (0, 1/3, 2/3, then back to 0 by default). `RabbitInputs.carrots_eaten` itself stays an integer count. |
 | [map_draw.py](map_draw.py) | `S = 10` is the internal pixel-art tile size. `COLORS`, `_PALETTE` and `_ART` hold the visual assets. |
 
 ## Map files
@@ -153,7 +155,7 @@ The eight original maps are stored as 64 × 32 NumPy grids. [maps.py](maps.py) r
 | `population.csv` | Population and carrot counts with cumulative births, captures and meals. |
 | `events.csv` | Individual captures, meals and births with times, IDs and coordinates. |
 | `rabbits.csv` | One record per rabbit with parent, generation, lifetime, meals, offspring and total reward. |
-| `summary.json` | End reason, population totals, offspring metrics, decision counts and measured compute times. |
+| `summary.json` | End reason, population totals, offspring metrics, decision counts and measured compute times. `direct_offspring_per_founder` counts only births by the starting rabbits (no grandchildren) and is the main comparison metric. |
 | `decisions.jsonl` | Optional decision records with observations, encoded features, actions, rewards and end flags. |
 | `weights.pt` | Optional model weights written by [training.py](training.py). |
 

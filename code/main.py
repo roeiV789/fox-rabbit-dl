@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 @dataclass(frozen=True)
 class Config:
     # ----- Map and population -----
-    map_source: int | str = 1  # 1..8, "random", "flat", or a .npy / .csv path
+    map_source: int | str = "flat"  # "flat" (all land), 1..8, "random", or a .npy / .csv path
     seed: int = 42
     width: int = 512
     height: int = 256
@@ -16,7 +16,7 @@ class Config:
     rabbit_limit: int = 200  # Safety bound for long experiments
 
     # ----- Rules (distances in cells, time in simulated seconds) -----
-    rabbit_speed: float = 3.0
+    rabbit_speed: float = 3.0  # Constant: rabbits always move at this speed
     fox_speed: float = 4.0  # Random fox policy only
     vision: float = 25.0
     catch_radius: float = 1
@@ -34,7 +34,7 @@ class Config:
 
     # ----- Independent clocks and display -----
     graphics: bool = True
-    seconds: float = 1000.0
+    seconds: float = 120.0  # Ends before a good policy fills rabbit_limit (~165 s for forage)
     physics_hz: int = 60
     decision_hz: int = 5
     fps: int = 60
@@ -48,12 +48,13 @@ class Config:
     fox_brain: str = "chase"  # chase | random
     learning: str = "none"  # none | evolution | rl | hybrid
     history: int = 16
+    # Reward = carrots only. Births follow from meals and death ends future meals,
+    # so neither gets an extra bonus or penalty by default.
     food_reward: float = 1.0
-    birth_reward: float = 3.0
-    death_reward: float = -3.0
+    birth_reward: float = 0.0
+    death_reward: float = 0.0
     learning_rate: float = 0.001
     mutation_std: float = 0.01
-    exploration_std: float = 0.35
     discount: float = 0.99
     rollout_steps: int = 32
     load_weights: str | None = None
@@ -95,7 +96,7 @@ def validate(c):
     for key in ("seed", "foxes", "food"):
         if type(getattr(c, key)) is not int or getattr(c, key) < 0:
             raise ValueError(f"{key} must be a nonnegative integer")
-    for key in ("seconds", "speed", "fox_sprint_range", "learning_rate", "exploration_std"):
+    for key in ("seconds", "speed", "fox_sprint_range", "learning_rate"):
         if getattr(c, key) <= 0:
             raise ValueError(f"{key} must be positive")
     for key in (
@@ -133,14 +134,17 @@ def validate(c):
         raise ValueError("seed must fit in a nonnegative signed 64-bit integer")
 
 
-def create_run(config, model_factory=None):
-    """Construct one experiment. A custom model factory can be injected by a notebook."""
+def create_run(config, model_factory=None, trainer=None):
+    """Construct one experiment. A custom model factory can be injected by a notebook.
+
+    Pass an existing trainer to keep the same network (and optimizer) across runs.
+    """
     from maps import world_map
     from world import World
 
     validate(config)
     grid, title = world_map(config.map_source, config.width, config.height, config.seed)
-    return World(config, grid, title, model_factory)
+    return World(config, grid, title, model_factory, trainer=trainer)
 
 
 def run(config, model_factory=None):

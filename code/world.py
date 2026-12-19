@@ -8,7 +8,7 @@ from time import perf_counter
 
 import numpy as np
 
-from animals import Action, Fox, Rabbit
+from animals import Action, Fox, Rabbit, snap_turn
 from brain import Brain, decide
 from maps import SEA, TERRAIN, as_map
 from metrics import RunLog
@@ -50,7 +50,7 @@ def contacts(left, right, radius):
 
 
 class World:
-    def __init__(self, config, grid, title="Custom", model_factory=None):
+    def __init__(self, config, grid, title="Custom", model_factory=None, trainer=None):
         self.c = c = config
         self.grid = as_map(grid)
         self.title = title
@@ -76,7 +76,18 @@ class World:
             raise ValueError(
                 f"Need {c.rabbits + c.foxes + c.food} distinct land cells. Map has {len(self.cells)}"
             )
-        self.trainer = Trainer(c, model_factory) if c.rabbit_brain == "neural" else None
+        if trainer is not None:
+            # Reusing a trainer keeps one network learning across many runs.
+            if c.rabbit_brain != "neural":
+                raise ValueError("A trainer can only be reused with rabbit_brain='neural'")
+            if trainer.individual:
+                # Per-rabbit networks are keyed by rabbit ID, which restarts every run.
+                raise ValueError("Reusing a trainer across runs is supported for 'rl' and 'none' only")
+            if trainer.pending or trainer.buffers:
+                raise ValueError("The trainer still holds data from an unfinished run")
+            self.trainer = trainer
+        else:
+            self.trainer = Trainer(c, model_factory) if c.rabbit_brain == "neural" else None
         positions = self.spawn_rng.sample(self.cells, c.rabbits + c.foxes + c.food)
         rabbits = [self._rabbit(pos) for pos in positions[: c.rabbits]]
         foxes = []
@@ -103,7 +114,7 @@ class World:
             vision_range=self.c.vision,
             rng=rng,
         )
-        info = Life(uid, Brain(self.c.history), self.time)
+        info = Life(uid, Brain(self.c.history, self.c.meals_per_birth), self.time)
         if parent is not None:
             info.parent = parent.uid
             info.generation = parent.generation + 1
@@ -127,6 +138,9 @@ class World:
                 commands[rabbit] = actions[info.uid]
         # Nothing moves or changes heading until all commands are ready.
         for a, action in commands.items():
+            if isinstance(a, Rabbit):
+                # Same action space for every rabbit policy: full speed, one of 8 turns.
+                action = Action(a.max_speed, snap_turn(action.turn_deg))
             a.apply_action(action)
             if isinstance(a, Rabbit):
                 self.lives[a].action = a.last_action
