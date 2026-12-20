@@ -62,9 +62,12 @@ class LearningTests(unittest.TestCase):
         )
         self.window = ((1.0,) * FEATURE_COUNT,)
 
-    def test_no_model_selected(self):
-        with self.assertRaisesRegex(RuntimeError, "rabbit_model"):
-            create_run(self.config)
+    def test_default_model_is_the_transformer(self):
+        from rabbit_model import RabbitTransformer
+
+        world = create_run(self.config)  # No factory given: uses rabbit_model.build_model
+        self.assertIsInstance(world.trainer.base, RabbitTransformer)
+        world.finish()
 
     def test_frozen_action_scaling_and_masks(self):
         t = Trainer(self.config, OutputFixture)

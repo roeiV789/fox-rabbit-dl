@@ -9,24 +9,21 @@
 Nothing fancy yet: no curriculum and no critic. The model is a placeholder until the
 architecture is chosen (see placeholder_model.py).
 
-Run from the code folder, for example:
-    python batch_generator.py --runs 10 --save-batches
+This file is the library. To train from the command line use train.py, and to test a
+trained network use run_test.py.
 """
 
-import argparse
 import csv
 import json
 from copy import deepcopy
 from dataclasses import asdict, replace
-from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 
 from brain import FEATURE_COUNT
-from main import Config, create_run
-from splits import train_runs, validation_runs
+from main import create_run
 from training import Trainer
 
 RUN_FIELDS = [
@@ -253,44 +250,8 @@ def _save(trainer, path):
     trainer.torch.save(trainer.base.state_dict(), path)
 
 
-def parse_args():
-    p = argparse.ArgumentParser(description="Train one RL network over many runs and log batches")
-    p.add_argument("--runs", type=int, default=10, help="Training runs to play (default 10)")
-    p.add_argument("--max-decisions", type=int, help="Stop after this many rabbit decisions")
-    p.add_argument("--stream", type=int, default=0, help="Which fixed order of training runs")
-    p.add_argument("--seed", type=int, default=0, help="Seed for the network's initial weights")
-    p.add_argument("--model", choices=("placeholder", "rabbit_model"), default="placeholder")
-    p.add_argument("--save-batches", action="store_true", help="Also save every batch as .npz")
-    p.add_argument("--validate-every", type=int, help="Validate after every N runs")
-    p.add_argument("--validation-seeds", type=int, default=5,
-                   help="Validation seeds per carrot count (default 5, max 50)")
-    p.add_argument("--out", help="Output folder (default runs/training/<timestamp>)")
-    # Optional overrides for quick experiments (e.g. an easier world).
-    for name in ("width", "height", "rabbits", "foxes"):
-        p.add_argument(f"--{name}", type=int)
-    p.add_argument("--seconds", type=float)
-    return p.parse_args()
-
-
-def main():
-    args = parse_args()
-    overrides = {k: getattr(args, k) for k in ("width", "height", "rabbits", "foxes", "seconds")
-                 if getattr(args, k) is not None}
-    base = replace(Config(), seed=args.seed, graphics=False, **overrides)
-    if args.model == "placeholder":
-        from placeholder_model import build_placeholder as factory
-    else:
-        from rabbit_model import build_model as factory
-    out = Path(args.out) if args.out else Path("runs") / "training" / datetime.now().strftime(
-        "%Y%m%d_%H%M%S")
-    validation = validation_runs(args.validation_seeds) if args.validate_every else None
-    summary = train(base, train_runs(args.runs, args.stream), factory,
-                    max_decisions=args.max_decisions, out_dir=out,
-                    save_batches=args.save_batches, validate_every=args.validate_every,
-                    validation=validation)
-    print(f"\n{len(summary['runs'])} runs, {summary['batches']} batches, "
-          f"{summary['total_decisions']:,} decisions, {summary['wall_seconds']:.1f}s. Output: {out}")
-
-
 if __name__ == "__main__":
+    # The command line lives in train.py; this keeps "python batch_generator.py ..." working.
+    from train import main
+
     main()

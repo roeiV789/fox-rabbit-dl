@@ -20,12 +20,13 @@ A summary for both of us of what we decided, what changed in `code/`, and what i
 | RL update | REINFORCE, **no critic for now** (may be added later as a separate network so it can't affect the rabbits' decisions) |
 | Inputs | Keep the **13 features** as they are (no extra inputs, to keep the rabbits from being "too smart") |
 | Work split | **Roei: RL. Kadan: evolution.** |
+| Architecture | **Small encoder Transformer** as in the course (DL8): each history step is a token; Linear 13 → 32 embedding; fixed sinusoidal positional encoding; 1 encoder block (2-head self-attention with padding mask, add & LayerNorm, MNN 32 → 64 → 32, add & LayerNorm); newest step → Linear 32 → 8 turn scores. 9,256 weights. Output layer starts at zero (all turns equally likely). Possible later baselines: the linear placeholder (no history) and a GRU/LSTM (recurrence instead of attention). |
 | Order of work | Architecture first, then data generation, then improvements |
 | Proposal | Update later (it still mentions cover and unseen maps) |
 
 ## 2. Code changes
 
-All 79 tests pass, including graphics (`python -m unittest tests.test_maps tests.test_motion tests.test_simulation tests.test_viewer tests.test_world tests.test_training tests.test_batch_generator`, run from `code/`).
+All 89 tests pass, including graphics (`python -m unittest tests.test_maps tests.test_motion tests.test_simulation tests.test_viewer tests.test_world tests.test_training tests.test_batch_generator tests.test_rabbit_model tests.test_scripts`, run from `code/`).
 
 | File | Change |
 |---|---|
@@ -43,7 +44,13 @@ All 79 tests pass, including graphics (`python -m unittest tests.test_maps tests
 | `training.py` | Optional `on_batch` hook: called with each batch just before the update (doesn't change learning) |
 | `splits.py` (new) | Train / validation / test runs. Seeds 0–999 / 1000–1049 / 2000–2049; carrots 30–70 for training, 30/50/70 for validation and test, plus 15 and 100 for the outside-range test. Kadan can use the same file for evolution. |
 | `batch_generator.py` (new) | The RL training loop: plays many runs with one trainer, logs each batch and run, optionally saves batches as `.npz`, validates a frozen copy, saves the model. `python batch_generator.py --help` |
-| `placeholder_model.py` (new) | Stand-in network (linear layer on the newest observation, starts as random) until the architecture is chosen |
+| `placeholder_model.py` (new) | Minimal network (linear layer on the newest observation, starts as random): used by tests and as a no-history baseline |
+| `rabbit_model.py` | **The Transformer** (`RabbitTransformer`, see Architecture above). Train it with `python batch_generator.py --model rabbit_model` |
+| `tests/test_rabbit_model.py` (new) | 8 tests: shape and size, equal start scores, padding has no effect, step order matters, same scores with/without gradients, fixed positional encoding, one training run |
+| `tests/test_training.py` | The old "no model defined" test now checks that the default model is the Transformer |
+| `train.py` (new) | **Training + validation:** `python train.py --world easy --runs 40 --out runs/training/NAME`. Worlds: `easy` (128 × 64, no foxes) and `full` (512 × 256, 30 foxes). Writes `training_info.json` so the test knows the model and world. The command line moved here from `batch_generator.py` (old commands still work). |
+| `run_test.py` (new) | **Test:** `python run_test.py runs/training/NAME`. Frozen network on the test seeds (2000+), 30/50/70 and 15/100 carrots, same world as training (warns if you test on a different one). Saves `test/test_runs.csv`, `test/test_summary.csv`, `test/test_summary.json`. |
+| `tests/test_scripts.py` (new) | `train.py` → `run_test.py` end to end on a tiny world |
 | `tests/test_batch_generator.py` (new) | 9 tests: splits don't overlap and are repeatable, the network persists across runs, batch shapes/padding, returns, evaluation doesn't change weights |
 
 ## 3. Quick balance check (300 simulated seconds, 3 seeds each)

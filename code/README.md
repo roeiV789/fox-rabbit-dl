@@ -6,7 +6,7 @@ Meadow Lab simulates rabbits, foxes and food on a grid of land and water. Animal
 
 | Work | File and location | What is there today |
 |---|---|---|
-| **Rabbit network architecture** | [rabbit_model.py](rabbit_model.py) → `build_model()` | The model entry point is a placeholder. Define the network in this file and return it from `build_model()`. |
+| **Rabbit network architecture** | [rabbit_model.py](rabbit_model.py) → `build_model()` | A small encoder Transformer (`RabbitTransformer`): 1 block, 2 heads, width 32, fixed sinusoidal positional encoding, ~9,300 weights. Its size settings are constants at the top of the file. |
 | **Learning process** | [training.py](training.py) → `Trainer` | This class contains preliminary training code. The main locations for future changes are `outcome()`, `end_interval()` and `_update()`. The existing inheritance code is in `add()`. |
 
 The final architecture and learning procedure are open research decisions. [brain.py](brain.py) owns observation preparation and [world.py](world.py) connects the simulator to the trainer.
@@ -22,12 +22,14 @@ The final architecture and learning procedure are open research decisions. [brai
 | [simulation.py](simulation.py) | `nearest()` calculates relative bearings and distances. `Terrain` checks paths and reflects motion at water and map edges. `Simulation` manages the animals, food coordinates, sensing and continuous movement. It can also run on an unbounded plane without graphics. |
 | [world.py](world.py) | `World` manages spawning, decision timing, movement, captures, meals, carrot replacement, births and run termination. `Life` stores each rabbit's ID, parent, generation, memory and counters. The trainer connections are in `_choose()`, `_outcome()` and `_end_interval()`. |
 | [brain.py](brain.py) | `encode()` prepares observations. `Brain.observe()` maintains each rabbit's history. `decide()`, `forage()` and `chase()` provide the current random and rule-based behavior. |
-| [rabbit_model.py](rabbit_model.py) | Declares the model factory used by the trainer. The model returns 8 scores per rabbit, one for each allowed turn. The file contains no network implementation. |
+| [rabbit_model.py](rabbit_model.py) | The rabbit network, `RabbitTransformer`, built by `build_model()`. Each history step is a token: Linear 13 → 32 embedding, + sinusoidal positional encoding, one encoder block (2-head self-attention with a padding mask, add & LayerNorm, per-token MNN 32 → 64 → 32, add & LayerNorm), then the newest step's output → Linear 32 → 8 turn scores. The output layer starts at zero, so all turns start equally likely. |
 | [training.py](training.py) | Houses the current `Trainer` class, including model registration, action selection, experience storage, experimental updates, inheritance and weight storage. |
 | [metrics.py](metrics.py) | `RunLog` records events, population counts, individual rabbit histories, timing and summaries. `compare()` collects results from multiple runs into one CSV file. |
 | [splits.py](splits.py) | Train, validation and test runs: non-overlapping seed ranges (0–999, 1000–1049, 2000–2049) and carrot counts (train 30–70, test also 15 and 100). `train_runs(count, stream)` gives a fixed, repeatable list. |
-| [batch_generator.py](batch_generator.py) | RL training loop over many runs with **one** network: `train()` plays the training runs with a reused `Trainer`, logs every batch (`batches.csv`, optionally `.npz` arrays) and run (`runs.csv`), validates a frozen copy with `evaluate()` and saves `model_last.pt` / `model_best.pt`. Run `python batch_generator.py --help`. |
-| [placeholder_model.py](placeholder_model.py) | A stand-in network (one linear layer on the newest observation, starting at zero = random turns) until the real architecture is written in `rabbit_model.py`. |
+| [batch_generator.py](batch_generator.py) | RL training loop over many runs with **one** network: `train()` plays the training runs with a reused `Trainer`, logs every batch (`batches.csv`, optionally `.npz` arrays) and run (`runs.csv`), validates a frozen copy with `evaluate()` and saves `model_last.pt` / `model_best.pt`. The library behind `train.py` and `run_test.py`. |
+| [train.py](train.py) | **Training + validation from the command line.** `python train.py --world easy --runs 40 --out runs/training/my_run`. Named worlds: `easy` (128 × 64, no foxes, default) and `full` (512 × 256, 30 foxes). Also writes `training_info.json` (model, world) for `run_test.py`. `--threads` (default 2) caps PyTorch CPU threads so the computer stays usable; both scripts have it. `python train.py --help` lists all options. |
+| [run_test.py](run_test.py) | **Test a trained network.** `python run_test.py runs/training/my_run`. Loads `model_best.pt` (or `--weights last`), runs it frozen on the test seeds (2000+) with 30/50/70 and 15/100 carrots in the same world as training, prints a table and saves `test/test_runs.csv`, `test/test_summary.csv` and `test/test_summary.json`. |
+| [placeholder_model.py](placeholder_model.py) | A minimal network (one linear layer on the newest observation, starting at zero = random turns). Fast, used by tests, and a simple no-history baseline for comparison with the Transformer. |
 
 ### Maps and graphics
 
@@ -139,7 +141,10 @@ The eight original maps are stored as 64 × 32 NumPy grids. [maps.py](maps.py) r
 | [tests/test_simulation.py](tests/test_simulation.py) | Relative angles, visibility, target selection, simultaneous decisions and shoreline collisions. |
 | [tests/test_world.py](tests/test_world.py) | Scheduling, population changes, food replacement, capture priority, rewards and run records. |
 | [tests/test_viewer.py](tests/test_viewer.py) | Animal selection, zoom, stepping, viewer events and the standalone map browser. |
-| [tests/test_training.py](tests/test_training.py) | Checks for the existing trainer using a test fixture with two constant outputs. The fixture contains no network layers. |
+| [tests/test_training.py](tests/test_training.py) | Checks for the existing trainer using a test fixture with eight constant outputs. The fixture contains no network layers. |
+| [tests/test_rabbit_model.py](tests/test_rabbit_model.py) | The Transformer: output shape and size, equal start scores, padding has no effect, step order matters, same scores with and without gradients, fixed positional encoding, and one training run. |
+| [tests/test_batch_generator.py](tests/test_batch_generator.py) | Splits, the batch generator, trainer reuse across runs, saved batches and returns. |
+| [tests/test_scripts.py](tests/test_scripts.py) | `train.py` then `run_test.py` end to end on a tiny world; testing on a different world is flagged. |
 | [requirements.txt](requirements.txt) | NumPy and pygame-ce dependencies. PyTorch is an optional dependency for the neural controller and trainer tests. |
 | [.gitignore](.gitignore) | Exclusions for generated runs, saved maps, weights, local environments and caches. |
 | `README.md` | This guide to project files, configuration and future implementation locations. |
