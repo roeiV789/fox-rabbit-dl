@@ -15,12 +15,18 @@ class RunLog:
         self.directory = None
         self.files = ExitStack()
         self.births = self.caught = self.meals = self.decisions = 0
+        self.rescue_births = 0
         self.founder_births = 0  # Births by the starting rabbits only, no grandchildren
         self.brain_seconds = 0.0
         self.start = perf_counter()
         self.cpu_start = process_time()
         self.transitions = None
         self.series = []
+        self.lifetimes = []
+        self.life_curve = []
+        # Cumulative counters at complete minute boundaries, before any initial rescue.
+        self.minutes = [(0.0, 0, 0, None)]
+        self.environment = {}
         self.initial = config.rabbits
         if not config.save_results:
             return
@@ -65,6 +71,8 @@ class RunLog:
     def event(self, when, kind, uid, position, other=None):
         if kind == "caught":
             self.caught += 1
+        elif kind == "rescue":
+            self.rescue_births += 1
         elif kind == "meal":
             self.meals += 1
         elif kind == "birth":
@@ -92,6 +100,12 @@ class RunLog:
         self.transitions.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
 
     def rabbit(self, info, when, alive):
+        if not alive:
+            self.lifetimes.append(when - info.born)
+            del self.lifetimes[:-100]
+            mean = sum(self.lifetimes) / len(self.lifetimes)
+            self.life_curve.append((when, mean))
+            del self.life_curve[:-500]
         if self.directory:
             self.lineage.writerow(
                 (
@@ -112,6 +126,15 @@ class RunLog:
             return
         sim = world.sim
         self.series.append((world.time, len(sim.rabbits)))
+        if world.c.rescue:
+            del self.series[:-120]
+            if world.tick and world.tick % (60 * world.c.physics_hz) == 0:
+                lifespan = self.life_curve[-1][1] if self.life_curve else None
+                self.minutes.append((world.time, self.births, self.rescue_births, lifespan))
+                del self.minutes[:-1441]
+                minute = world.tick // (60 * world.c.physics_hz)
+                self.environment[minute] = (len(sim.rabbits), len(sim.foxes), world.c.food)
+                self.environment.pop(minute - 1440, None)
         if self.directory:
             self.population.writerow(
                 (
@@ -136,7 +159,8 @@ class RunLog:
             "founders": self.initial,
             "survivors": len(world.sim.rabbits),
             "births": self.births,
-            "offspring_per_rabbit": self.births / (self.initial + self.births),
+            "rescue_births": self.rescue_births,
+            "offspring_per_rabbit": self.births / (self.initial + self.births + self.rescue_births),
             "offspring_per_founder": self.births / self.initial,
             # Main comparison metric: direct offspring per starting rabbit.
             "founder_offspring": self.founder_births,

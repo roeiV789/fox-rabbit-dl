@@ -55,6 +55,7 @@ class World:
         self.grid = as_map(grid)
         self.title = title
         self.tick = 0
+        self.on_boundary = None
         self.limit = max(1, math.ceil(c.seconds * c.physics_hz))
         self.done = None
         self.result = None
@@ -97,13 +98,15 @@ class World:
         self.fox_ids = {f: i + 1 for i, f in enumerate(foxes)}
         self.sim = Simulation(rabbits + foxes, self.grid, positions[c.rabbits + c.foxes :])
         self.log = RunLog(c, title, self.grid)
+        if self.rescue_if_needed():
+            self.sim.set_animals([*self.lives, *foxes])
         self.log.sample(self)
 
     @property
     def time(self):
         return self.tick / self.c.physics_hz
 
-    def _rabbit(self, position, parent=None):
+    def _rabbit(self, position, parent=None, *, mutation_std=None):
         uid = self.next_uid
         self.next_uid += 1
         rng = Random(f"rabbit/{self.c.seed}/{uid}")
@@ -120,7 +123,7 @@ class World:
             info.generation = parent.generation + 1
         self.lives[a] = info
         if self.trainer:
-            self.trainer.add(uid, info.parent)
+            self.trainer.add(uid, info.parent, mutation_std=mutation_std)
         return a
 
     def _choose(self):
@@ -186,6 +189,28 @@ class World:
             occupied.add(p)
         self.sim.food = tuple(points)
 
+    def rescue_if_needed(self):
+        if not self.c.rescue or not 0 < len(self.lives) <= self.c.RESCUE_THRESHOLD:
+            return False
+        # Choose distinct parents before spawning. Older saves may need multiple
+        # groups to cross the threshold. Only the original survivors reproduce.
+        groups = 1 + (self.c.RESCUE_THRESHOLD - len(self.lives)) // self.c.RESCUE_SIZE
+        parents = list(self.lives.values())
+        self.spawn_rng.shuffle(parents)
+        for i in range(groups * self.c.RESCUE_SIZE):
+            parent = parents[i % len(parents)]
+            for _ in range(64):
+                pos = self.spawn_rng.choice(self.cells)
+                if all(math.dist(pos, f.position) > self.c.catch_radius for f in self.sim.foxes):
+                    break
+            # The saved rescue count keeps the cycle aligned across resumes.
+            rates = self.c.RESCUE_MUTATIONS
+            sigma = rates[self.log.rescue_births % len(rates)]
+            child = self._rabbit(pos, parent, mutation_std=sigma)
+            self.log.event(self.time, "rescue", parent.uid, pos, self.lives[child].uid)
+
+        return True
+
     def _interact(self):
         sim, c = self.sim, self.c
         rabbits, foxes, food = sim.rabbits, sim.foxes, sim.food
@@ -207,6 +232,8 @@ class World:
                 self.trainer.retire(info.uid, info.rank)
             self.log.event(self.time, "caught", info.uid, a.position, self.fox_ids[fox])
             self.log.rabbit(info, self.time, False)
+            # Check after each capture so simultaneous contacts cannot skip the threshold.
+            self.rescue_if_needed()
 
         for i, j in contacts(positions, np.asarray(food), c.eat_radius):
             a = rabbits[i]
@@ -258,6 +285,8 @@ class World:
             self._end_interval(final=bool(self.done))
         if self.tick % c.physics_hz == 0 or self.done:
             self.log.sample(self)
+        if self.on_boundary and not self.in_interval:
+            self.on_boundary(self)
 
     def finish(self, reason="stopped"):
         if self.result is not None:

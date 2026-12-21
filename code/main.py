@@ -3,6 +3,11 @@
 from dataclasses import dataclass, replace
 
 
+EVOLUTION_TEMPERATURE = 0.1
+EVOLUTION_FOXES = 10
+ADAPTIVE_MAX_FOXES = 50
+
+
 @dataclass(frozen=True)
 class Config:
     # ----- Map and population -----
@@ -55,6 +60,14 @@ class Config:
     death_reward: float = 0.0
     learning_rate: float = 0.001
     mutation_std: float = 0.01
+    rescue: bool = False
+    adaptive: bool = False
+    RESCUE_THRESHOLD = 20
+    RESCUE_SIZE = 5
+    # Alternate 2/2/1 and 1/2/2 across consecutive five-child rescues.
+    RESCUE_MUTATIONS = (0.01, 0.01, 0.04, 0.04, 0.08,
+                        0.01, 0.04, 0.04, 0.08, 0.08)
+    temperature: float = 0.0  # Continuous evolution only. Zero selects argmax.
     discount: float = 0.99
     rollout_steps: int = 32
     load_weights: str | None = None
@@ -111,6 +124,12 @@ def validate(c):
     ):
         if getattr(c, key) < 0:
             raise ValueError(f"{key} must be nonnegative")
+    if c.adaptive and (not c.rescue or c.width * c.height < max(c.foxes, ADAPTIVE_MAX_FOXES) + max(c.food, 150) + 1):
+        raise ValueError("Adaptive evolution requires sufficient space for foxes and food")
+    if c.temperature < 0 or (c.temperature and not c.rescue):
+        raise ValueError("Use a nonnegative --temperature with --evolve")
+    if c.rescue and (c.learning != "evolution" or c.rabbits < 4 or c.rabbit_limit < c.RESCUE_THRESHOLD + c.RESCUE_SIZE):
+        raise ValueError("Rescue needs evolution, at least 4 founders and capacity for 25")
     if c.rabbits > c.rabbit_limit:
         raise ValueError("rabbit_limit must be at least the initial rabbit count")
     if c.decision_hz > c.physics_hz:
@@ -178,14 +197,16 @@ def _run_once(config, model_factory):
     return result, reason == "restart"
 
 
-def parse_args():
+def parse_args(argv=None):
     import argparse
 
     p = argparse.ArgumentParser(description="Run the Meadow Lab predator-prey simulation.")
     p.add_argument("--headless", action="store_true", help="Run as fast as possible without Pygame")
     p.add_argument("--map", dest="map_source", help="1..8, random, flat, .npy or .csv")
     p.add_argument("--seed", type=int)
-    p.add_argument("--seconds", type=float)
+    duration = p.add_mutually_exclusive_group()
+    duration.add_argument("--minutes", type=float, help="Simulated minutes to run, added to saved time on resume")
+    duration.add_argument("--seconds", type=float, help="Run duration in simulated seconds")
     p.add_argument("--rabbits", type=int)
     p.add_argument("--foxes", type=int)
     p.add_argument("--food", type=int)
@@ -199,7 +220,38 @@ def parse_args():
     p.add_argument(
         "--all-maps", action="store_true", help="Run eight separate headless evaluations"
     )
-    args = vars(p.parse_args())
+    p.add_argument("--adaptive", action=argparse.BooleanOptionalAction, default=None,
+                   help="Adjust foxes and food every 30 simulation seconds with --evolve")
+    p.add_argument("--evolve", action="store_true", help="Continuous Transformer evolution with rescue and autosave")
+    p.add_argument("--mutation-std", type=float, help="Founder and natural birth noise. Rescue births use a fixed mix.")
+    p.add_argument("--temperature", type=float, help=f"Evolution turn sampling (default {EVOLUTION_TEMPERATURE}, 0 = argmax)")
+    p.add_argument("--rabbit-limit", type=int)
+    p.add_argument("--meals-per-birth", type=int)
+    p.add_argument("--width", type=int)
+    p.add_argument("--height", type=int)
+    p.add_argument("--speed", type=float, help="Display speed multiplier")
+    p.add_argument("--resume", action="store_true",
+                   help="Continue evolution, optionally changing --foxes, --food, --mutation-std or --rabbit-limit")
+    p.add_argument("--checkpoint", help="Evolution snapshot path (default code/genome/evolution.pt)")
+    p.add_argument("--every", type=int, help="Autosave interval in simulated seconds")
+    args = vars(p.parse_args(argv))
+    minutes = args.pop("minutes")
+    if minutes is not None:
+        args["seconds"] = round(minutes * 60, 10)
+    if args.pop("evolve"):
+        for key in ("all_maps", "record", "no_save", "output_dir", "load_weights"):
+            if args.pop(key):
+                p.error(f"--{key.replace('_', '-')} is incompatible with --evolve")
+        for key, expected in (("map_source", "flat"), ("rabbit_brain", "neural"),
+                              ("learning", "evolution")):
+            if args.pop(key) not in (None, expected):
+                p.error(f"--evolve requires {key}={expected}")
+        args["resume_run"] = args.pop("resume")
+        return {k: v for k, v in args.items() if v is not None}, False
+    if args.pop("adaptive") is not None:
+        p.error("--adaptive requires --evolve")
+    if args.pop("resume") or args.pop("checkpoint") or args.pop("every") is not None:
+        p.error("--resume, --checkpoint and --every require --evolve")
     all_maps = args.pop("all_maps")
     if args.pop("headless") or all_maps:
         args["graphics"] = False
@@ -217,10 +269,14 @@ def parse_args():
     return config, all_maps
 
 
-if __name__ == "__main__":
+def cli(argv=None):
     try:
-        config, batch = parse_args()
-        if batch:
+        config, batch = parse_args(argv)
+        if isinstance(config, dict):
+            from evolve import run_evolution
+
+            run_evolution(**config)
+        elif batch:
             for number in range(1, 9):
                 run(replace(config, map_source=number))
         else:
@@ -229,3 +285,7 @@ if __name__ == "__main__":
         print("Stopped.")
     except (OSError, ValueError, ImportError, RuntimeError) as exc:
         raise SystemExit(f"Meadow Lab: {exc}") from None
+
+
+if __name__ == "__main__":
+    cli()

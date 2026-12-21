@@ -2,6 +2,89 @@
 
 Meadow Lab simulates rabbits, foxes and food on a grid of land and water. Animals move continuously between cells. [main.py](main.py) is the entry point for both interactive and headless runs.
 
+## Continuous evolution
+
+From this directory, run a new population and then extend the same simulation.
+Use --minutes for the duration of each run, or --seconds for seconds. On resume,
+the requested duration is added to the saved time. The terminal displays cumulative
+simulated seconds and minutes. The autosave interval --every remains in seconds.
+
+```powershell
+python main.py --evolve --minutes 2 --rabbits 100 --foxes 10 --food 50 --mutation-std 0.01
+python main.py --evolve --resume --headless --minutes 10
+```
+
+Each survivor keeps its own Transformer. Every third carrot produces a mutated
+copy at the parent position, up to the population limit (200). Predation removes
+individuals. There is no optimizer or ranking. New evolution runs default to 10 foxes.
+At 20 survivors, five randomly selected parents each produce one mutated child,
+bringing the population to 25. Newborns spawn on random land, preferably outside
+capture range. Smaller saved populations get groups of five until above 20.
+Rescue mutations alternate between two groups of five. The first uses two
+0.01, two 0.04 and one 0.08 standard deviations. The next uses one 0.01,
+two 0.04 and two 0.08. Parents are shuffled first. The saved rescue count
+preserves the cycle across restarts. This also applies to existing runs.
+Rescue births are counted separately
+from natural births. Rescue is enabled by evolve.py and disabled by default for
+other experiments.
+
+The default checkpoint is genome/evolution.pt. It is replaced atomically at the
+start of a new run, every 10 simulated seconds and at the requested endpoint.
+Ctrl+C leaves the last completed save available. Use --every 5 to save more
+often or --checkpoint genome/other.pt for a separate experiment. Use the same
+path with --resume. Set --seed on new runs
+only. Checkpoints include the whole population, history, environment and random
+generator states. They are specific to this flat-field runner and model version.
+
+Omit --headless for the interactive viewer. Esc or closing the window saves at
+the next decision boundary. Use --speed 4 for faster playback. The legacy
+evolve.py entry point runs headless. On new runs you can also set --width,
+--height, --rabbit-limit and --meals-per-birth. Resume preserves all omitted settings.
+Change difficulty between stages using absolute totals, for example
+
+```powershell
+py main.py --evolve --headless --foxes 5 --seconds 600 --checkpoint genome/stages.pt
+py main.py --evolve --headless --resume --foxes 20 --seconds 600 --checkpoint genome/stages.pt
+```
+
+Evolution defaults to temperature 0.1 and samples turns from softmax(logits / temperature). Older version 1 checkpoints with zero temperature adopt 0.1 on resume. This remains pure evolution. Higher temperatures increase randomness. Use --temperature 0 for deterministic argmax. New checkpoints preserve explicit overrides. The sampling state is saved separately from mutation randomness.
+
+Resume also accepts --food (including pending respawns), --mutation-std
+(for future natural births only) and --rabbit-limit (at least the founder count, living
+count and 25). These changes persist in the same checkpoint. The lifespan
+window spans stages. New foxes spawn outside immediate capture range.
+
+Each snapshot contains only living rabbits' weights. A capture frees the model
+immediately in memory. The previous snapshot stays intact until the next save.
+Open genome/evolution.html in a browser to follow the graph in either mode.
+The report refreshes every three real seconds. All six charts share up to
+1,440 completed simulation minutes. Lifespan is sampled at each minute end.
+The birth and rescue charts count natural births and individual rescue children per minute,
+including minutes with zero events. Lines show 10-minute trailing means.
+Totals include the current partial minute, which is excluded from the charts.
+Minute history persists across resumes. Older saves without history start
+tracking at the next minute boundary.
+The environment panels show the living population, fox count and configured carrot
+supply (including pending respawns) at minute end, before any adjustment for the
+next interval. Older runs show gaps where history is unavailable. Recent population
+can be recovered using the recorded births, rescues and capture timestamps.
+
+### Optional adaptive difficulty
+
+Run `py main.py --evolve --adaptive --headless --minutes 60 --checkpoint genome/adaptive.pt`.
+New adaptive runs start with 30 rabbits by default. Every 30 simulated seconds
+use the mean of the last 30 one-second population samples, floored at 25 to
+avoid treating a rescue as progress. With this population R the targets are
+min(50, 6 + (R - 25) / 3) foxes and max(30, 3750 / R) carrots, rounded to
+the nearest integer. Move at most two foxes and ten carrots per update.
+Settings outside the target range on resume move gradually toward the target.
+These are experimental settings. Use --resume --adaptive to enable the schedule
+or --resume --no-adaptive to freeze the current values. The choice is saved.
+
+The viewer shows the last 120 points. Each point averages the last 100 completed
+lifespans in simulated seconds (fewer during warmup). Surviving rabbits do not
+enter this metric until caught. A custom .pt path gets a matching .html report.
+
 ## Where future work belongs
 
 | Work | File and location | What is there today |
@@ -95,7 +178,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 | `birth_reward` | `0.0` | Additional reward assigned to the parent at birth. Off by default: births already follow from meals. |
 | `death_reward` | `0.0` | Reward assigned when a fox catches a rabbit. Off by default: being caught already ends all future meals. |
 | `learning_rate` | `0.001` | Optimizer step-size setting. |
-| `mutation_std` | `0.01` | Standard deviation of weight perturbations. |
+| `mutation_std` | `0.01` | Noise for founders and natural births. Rescue births use their own schedule. |
 | `discount` | `0.99` | Discount factor for later rewards. |
 | `rollout_steps` | `32` | Decision intervals in the current update window. |
 | `load_weights` | `None` | Optional path to saved model weights. |

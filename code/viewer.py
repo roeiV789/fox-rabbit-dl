@@ -313,9 +313,14 @@ class View:
         c, w = self.canvas, self.w
         width = c.get_width()
         top = self.field.bottom
-        label(c, "Population", 26, top + 23, 14, MUTED, True)
-        data = w.log.series[-120:]
-        peak = max(k for _, k in data)
+        title, data = "Population", w.log.series[-120:]
+        if w.c.rescue:
+            data = w.log.life_curve[-120:]
+            mean = f"{data[-1][1]:.1f}s" if data else "--"
+            title = f"Avg lifespan (100)  {mean}"
+        label(c, title, 26, top + 23, 14, MUTED, True)
+        data = data or [(0, 0)]
+        peak = max(0.001, max(k for _, k in data))
         points = [
             (26 + round(i * 169 / max(1, len(data) - 1)), top + 61 - round(23 * k / peak))
             for i, (_, k) in enumerate(data)
@@ -354,6 +359,8 @@ class View:
         mode = f"Rabbits  {w.c.rabbit_brain}     /     Foxes  {w.c.fox_brain}     /     Learning  {w.c.learning}"
         label(c, mode, 26, top + 84, 13, MUTED)
         help_text = "Click to inspect     ·     Scroll to zoom     ·     Drag to pan     ·     0  Fit     ·     R  Restart"
+        if w.on_boundary:
+            help_text = help_text.split("R  Restart")[0] + "Esc  Save and close"
         hint = font(13, False).render(help_text, True, MUTED)
         c.blit(hint, hint.get_rect(midright=(width - 26, top + 84)))
 
@@ -410,7 +417,7 @@ def play(world):
                 if e.type == pg.QUIT or (e.type == pg.KEYDOWN and e.key == pg.K_ESCAPE):
                     return world.done or "closed"
                 if e.type == pg.KEYDOWN:
-                    if e.key == pg.K_r:
+                    if e.key == pg.K_r and not world.on_boundary:
                         return "restart"
                     if e.key in shortcuts:
                         view.command(shortcuts[e.key])
@@ -439,6 +446,8 @@ def play(world):
                 while accumulator >= 1 and not world.done:
                     world.step()
                     accumulator -= 1
+            if world.done and world.on_boundary:
+                return world.done
             if world.done and world.result is None:
                 world.finish(world.done)
             frame = view.draw(logical(pg.mouse.get_pos()))

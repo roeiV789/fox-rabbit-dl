@@ -53,6 +53,7 @@ class Terrain:
             self.land.append(line)
         if not self.land or not self.land[0]:
             raise ValueError("The terrain must be nonempty")
+        self.open_field = all(map(all, self.land))
         self.width, self.height = len(self.land[0]), len(self.land)
         if any(len(row) != self.width for row in self.land):
             raise ValueError("Terrain rows must have the same width")
@@ -63,6 +64,9 @@ class Terrain:
     def clear_path(self, p: Point, q: Point) -> bool:
         """Check every crossed cell, including both sides of a diagonal corner."""
         x, y = p
+        if (self.open_field and 0 <= x < self.width and 0 <= y < self.height
+                and 0 <= q[0] < self.width and 0 <= q[1] < self.height):
+            return True
         dx, dy = q[0] - x, q[1] - y
         col, row = floor(x), floor(y)
         to_col, to_row = floor(q[0]), floor(q[1])
@@ -105,6 +109,12 @@ class Terrain:
             ux = 0.0
         if abs(uy) < 1e-15:
             uy = 0.0
+        # An interior step cannot hit a boundary. Avoid tracing and clamping
+        # the segment unless the endpoint actually reaches a cell edge.
+        end_x, end_y = x + remaining * ux, y + remaining * uy
+        if col < end_x < col + 1 and row < end_y < row + 1:
+            animal.x, animal.y = end_x, end_y
+            return
         reflected = False
 
         while remaining > 0:
