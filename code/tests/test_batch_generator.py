@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from main import Config, create_run
 import splits
@@ -126,6 +127,28 @@ class GeneratorTests(unittest.TestCase):
         # Stored newest first: returns 1, 0.5, 0.25 for the carrot step and the two before it.
         self.assertEqual(seen["rewards"], [1.0, 0.0, 0.0])
         self.assertEqual(seen["returns"], [1.0, 0.5, 0.25])
+
+    def test_early_stopping(self):
+        import batch_generator
+
+        def stops_after(scores, patience, **kwargs):
+            """Train with scripted validation scores. Returns (runs played, reason)."""
+            left = iter(scores)
+            fake = lambda *_: {"runs": 1, "mean_direct_offspring_per_founder": next(left),
+                               "mean_carrots_per_founder": 0.0, "mean_caught_fraction": 0.0}
+            with mock.patch.object(batch_generator, "evaluate", fake):
+                result = batch_generator.train(
+                    replace(self.base, seconds=1), splits.train_runs(len(scores)), self.factory,
+                    validate_every=1, validation=splits.validation_runs(1), patience=patience,
+                    log=lambda *_: None, **kwargs)
+            return len(result["runs"]), result["stop_reason"]
+
+        early, played = "early stopping", "all runs played"
+        self.assertEqual(stops_after([0.1, 0.2, 0.1, 0.2, 0.3], 2), (4, early))  # A tie is not new
+        self.assertEqual(stops_after([0.2, 0.1, 0.3, 0.1], 2), (4, played))  # A new best resets it
+        self.assertEqual(stops_after([0, 0, 0, 0, 0.1, 0], 2), (6, played))  # Slow start is allowed
+        self.assertEqual(stops_after([0.2, 0.1, 0.1, 0.1], None), (4, played))  # Off by default
+        self.assertEqual(stops_after([0.2, 0.1], 5, max_decisions=1), (1, "decision limit"))
 
     def test_evaluation_does_not_change_the_network(self):
         from batch_generator import evaluate

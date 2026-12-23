@@ -83,7 +83,20 @@ The current code (REINFORCE) adds up future carrots only until the end of each 3
 
 **B. Continuous or discrete turn? Decided: discrete (8 turns), implemented.**
 
-**C. Curriculum: start easy, then harder. Decided; the plan below needs one choice.**
+**C. Curriculum: start easy, then harder.**
+
+**Update, 23 Dec: RL no longer uses the adaptive rule in its main setup.** It trains without foxes first (128 × 64), then on the full field with 30 foxes, once without and once with a −1 penalty for being caught (`run_experiment.py`). Results are in `results/rl_summary/summary.md`. The final test is unchanged: 512 × 256, 100 rabbits, 30 foxes, `splits.test_runs`. The adaptive option described below still exists as `train.py --adaptive`.
+
+**Earlier decision (22 Dec): both methods use Kadan's rule.**
+
+RL trains on the same 512 × 256 field as evolution, and `train.py --adaptive` calls the same function (`evolve.adapt`): every 30 simulated seconds foxes and carrots move toward `difficulty_targets(population)`, by at most 2 foxes and 10 carrots. It starts from the same 30 rabbits, 8 foxes and 125 carrots. Because RL plays separate 120 s runs, foxes, carrots and the number of survivors (at least 25, like the rescue) carry over to the next run.
+
+- **Remaining difference:** evolution's rescue acts the moment 20 rabbits are left; RL refills only at the start of the next run.
+- **Death penalty:** 0 in the main comparison, because evolution gets no hand-made survival bonus either. `--death-reward -1` is an optional extra RL experiment, reported separately.
+- **Final test:** always the fixed world (100 rabbits, 30 foxes, `splits.test_runs`), never the adaptive one.
+- **Still missing for evolution:** a frozen test on those runs, a rule for choosing which rabbit's network to test, and CPU time saved in checkpoints.
+
+The earlier plan (small field first) is kept below for reference. The 128 × 64 results are a side experiment.
 
 Measurements: random rabbits (a stand-in for an untrained network), 120 s, 100 rabbits, 2 seeds each. "Carrots per rabbit" = carrots eaten ÷ 100.
 

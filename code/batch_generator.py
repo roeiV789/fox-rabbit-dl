@@ -6,8 +6,8 @@
         we log it (and optionally save it), then the trainer updates the network
     every few runs: validate a frozen copy on the validation runs
 
-Nothing fancy yet: no curriculum and no critic. The model is a placeholder until the
-architecture is chosen (see placeholder_model.py).
+With adaptive=True, difficulty follows the same rule as evolution (evolve.adapt).
+There is no critic.
 
 This file is the library. To train from the command line use train.py, and to test a
 trained network use run_test.py.
@@ -30,6 +30,7 @@ RUN_FIELDS = [
     "run", "seed", "food", "reason", "seconds", "decisions", "total_decisions", "batches",
     "carrots", "caught", "births", "founder_offspring", "direct_offspring_per_founder",
     "updates", "cpu_seconds", "update_seconds",
+    "start_rabbits", "start_foxes", "end_foxes", "end_food",
 ]
 BATCH_FIELDS = ["batch", "run", "seed", "food", "records", "rabbits", "carrots", "mean_return"]
 VALIDATION_FIELDS = [
@@ -118,7 +119,9 @@ def play(world):
 
 def evaluate(model, specs, base_config):
     """Run a frozen copy of the network on the given runs: no learning, highest-scoring turn."""
-    config = replace(base_config, rabbit_brain="neural", learning="none", save_results=False)
+    # load_weights=None: the frozen copy below is the model; don't reload starting weights over it.
+    config = replace(base_config, rabbit_brain="neural", learning="none", save_results=False,
+                     load_weights=None)
     results = []
     for spec in specs:
         frozen = deepcopy(model)
@@ -138,6 +141,18 @@ def evaluate(model, specs, base_config):
     }
 
 
+ADAPTIVE_RABBITS = 30  # Same start as "main.py --evolve --adaptive"
+ADAPTIVE_MIN_RABBITS = 25  # Evolution's rescue also brings the population back to 25
+
+
+def adapt_every_30_seconds(world):
+    """Evolution's own rule: more foxes and fewer carrots as the living population grows."""
+    from evolve import adapt
+
+    if not world.done and world.tick % (30 * world.c.physics_hz) == 0:
+        adapt(world)
+
+
 def train(
     base_config,
     runs,
@@ -147,9 +162,19 @@ def train(
     save_batches=False,
     validate_every=None,
     validation=None,
+    adaptive=False,
+    patience=None,
     log=print,
 ):
-    """Train one network on a list of runs (see splits.train_runs). Returns a summary dict."""
+    """Train one network on a list of runs (see splits.train_runs). Returns a summary dict.
+
+    adaptive=True replaces each training run's rabbits, foxes and carrots with evolution's
+    difficulty rule. Evolution lives in one endless world, so the difficulty and the number
+    of survivors carry over from run to run. Validation always uses base_config unchanged.
+
+    patience=N stops early after N validations in a row without a new best score. Counting
+    starts once a score is above 0, so a slow start is not mistaken for a finished training.
+    """
     config = replace(base_config, rabbit_brain="neural", learning="rl", save_results=False,
                      graphics=False)
     out_dir = Path(out_dir) if out_dir is not None else None
@@ -171,15 +196,33 @@ def train(
             val_writer = csv.DictWriter(val_file, VALIDATION_FIELDS)
             val_writer.writeheader()
 
+    if adaptive:
+        from evolve import difficulty_targets
+
+        rabbits = ADAPTIVE_RABBITS
+        foxes, food = difficulty_targets(rabbits)
+
     total_decisions = 0
     best = None
+    since_best = 0
+    stop_reason = "all runs played"
     start = perf_counter()
     try:
         for index, spec in enumerate(runs, 1):
+            run_config = config
+            if adaptive:
+                spec = replace(spec, food=food)
+                run_config = replace(config, rabbits=rabbits, foxes=foxes)
             batch_log.start_run(index, spec)
             updates_before, update_seconds_before = trainer.updates, trainer.update_seconds
-            world = create_run(spec.config(config), trainer=trainer)
+            world = create_run(spec.config(run_config), trainer=trainer)
+            if adaptive:
+                world.on_boundary = adapt_every_30_seconds
             result = play(world)
+            if adaptive:
+                foxes, food = world.c.foxes, world.c.food
+                rabbits = max(ADAPTIVE_MIN_RABBITS, result["survivors"])
+                trainer.c = config  # adapt() also points the trainer at the changed config
             total_decisions += result["rabbit_decisions"]
             row = {
                 "run": index,
@@ -198,13 +241,18 @@ def train(
                 "updates": trainer.updates - updates_before,
                 "cpu_seconds": round(result["cpu_seconds"], 3),
                 "update_seconds": round(trainer.update_seconds - update_seconds_before, 3),
+                "start_rabbits": run_config.rabbits,
+                "start_foxes": run_config.foxes,
+                "end_foxes": world.c.foxes,
+                "end_food": world.c.food,
             }
             run_rows.append(row)
             if run_file:
                 run_writer.writerow(row)
                 run_file.flush()
             log(
-                f"run {index:4}  seed {spec.seed:4}  carrots {spec.food:3}  "
+                f"run {index:4}  seed {spec.seed:4}  rabbits {run_config.rabbits:3}  "
+                f"foxes {run_config.foxes:2}  carrots {spec.food:3}  "
                 f"{row['reason']:10} {row['seconds']:6.1f}s  batches {row['batches']:3}  "
                 f"carrots eaten {row['carrots']:4}  offspring/founder "
                 f"{row['direct_offspring_per_founder']:.2f}  decisions so far {total_decisions:,}"
@@ -223,10 +271,18 @@ def train(
                 score = v["mean_direct_offspring_per_founder"]
                 if best is None or score > best:
                     best = score
+                    since_best = 0
                     if out_dir is not None:
                         _save(trainer, out_dir / "model_best.pt")
+                elif best > 0:
+                    since_best += 1
+                if patience and since_best >= patience:
+                    stop_reason = "early stopping"
+                    log(f"early stopping: no new best in {patience} validations (best {best:.3f})")
+                    break
 
             if max_decisions is not None and total_decisions >= max_decisions:
+                stop_reason = "decision limit"
                 log(f"decision budget reached ({total_decisions:,} >= {max_decisions:,})")
                 break
     finally:
@@ -242,6 +298,7 @@ def train(
         "validation": validation_rows,
         "batches": batch_log.count,
         "total_decisions": total_decisions,
+        "stop_reason": stop_reason,
         "wall_seconds": perf_counter() - start,
     }
 

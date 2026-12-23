@@ -110,8 +110,10 @@ The final architecture and learning procedure are open research decisions. [brai
 | [metrics.py](metrics.py) | `RunLog` records events, population counts, individual rabbit histories, timing and summaries. `compare()` collects results from multiple runs into one CSV file. |
 | [splits.py](splits.py) | Train, validation and test runs: non-overlapping seed ranges (0–999, 1000–1049, 2000–2049) and carrot counts (train 30–70, test also 15 and 100). `train_runs(count, stream)` gives a fixed, repeatable list. |
 | [batch_generator.py](batch_generator.py) | RL training loop over many runs with **one** network: `train()` plays the training runs with a reused `Trainer`, logs every batch (`batches.csv`, optionally `.npz` arrays) and run (`runs.csv`), validates a frozen copy with `evaluate()` and saves `model_last.pt` / `model_best.pt`. The library behind `train.py` and `run_test.py`. |
-| [train.py](train.py) | **Training + validation from the command line.** `python train.py --world easy --runs 40 --out runs/training/my_run`. Named worlds: `easy` (128 × 64, no foxes, default) and `full` (512 × 256, 30 foxes). Also writes `training_info.json` (model, world) for `run_test.py`. `--threads` (default 2) caps PyTorch CPU threads so the computer stays usable; both scripts have it. `python train.py --help` lists all options. |
+| [train.py](train.py) | **Training + validation from the command line.** `python train.py --adaptive --runs 400 --out runs/training/my_run`. Named worlds: `full` (512 × 256, 30 foxes, same size as evolution, default) and `easy` (128 × 64, no foxes, side experiment only). `--adaptive` trains with evolution's difficulty rule (`evolve.adapt`), carrying foxes, carrots and survivors over from run to run; validation stays on the fixed world. Also writes `training_info.json` (model, world) for `run_test.py`. `--start-from <training folder>` continues from that folder's `model_best.pt` (else `model_last.pt`), e.g. easy → full. `--death-reward -1` adds a penalty when a fox catches the rabbit (default 0: carrots only). `--threads` (default 2) caps PyTorch CPU threads so the computer stays usable; both scripts have it. `python train.py --help` lists all options. |
+| [run_experiment.py](run_experiment.py) | **The whole RL experiment in one command.** For each seed: train without foxes (`easy`), continue two copies of that network with 30 foxes, one with a −1 penalty for being caught and one without, then test both. Stops by early stopping (`--patience`, default 5 validations without a new best), with at most `--budget` decisions (default 3M, no-fox stage included). Prints a table over all seeds and saves `summary.csv`. Skips finished steps when run again. |
 | [run_test.py](run_test.py) | **Test a trained network.** `python run_test.py runs/training/my_run`. Loads `model_best.pt` (or `--weights last`), runs it frozen on the test seeds (2000+) with 30/50/70 and 15/100 carrots in the same world as training, prints a table and saves `test/test_runs.csv`, `test/test_summary.csv` and `test/test_summary.json`. |
+| [plot_results.py](plot_results.py) | Draws the report figures (training + validation + test, test by carrot count, all trainings) from saved CSV files into `results/rl_summary`. Needs matplotlib. |
 | [placeholder_model.py](placeholder_model.py) | A minimal network (one linear layer on the newest observation, starting at zero = random turns). Fast, used by tests, and a simple no-history baseline for comparison with the Transformer. |
 
 ### Maps and graphics
@@ -133,20 +135,20 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 |---|---|---|
 | `map_source` | `"flat"` | `"flat"` is an all-land open field with no sea. Also accepts preset 1–8, `"random"` or a path to a CSV or NPY map. |
 | `seed` | `42` | Seed for the run's random choices. Preset terrain has separate fixed seeds. |
-| `width` | `256` | Columns in a preset, random or flat map. Imported maps keep their dimensions. |
-| `height` | `128` | Rows in a preset, random or flat map. |
+| `width` | `512` | Columns in a preset, random or flat map. Imported maps keep their dimensions. |
+| `height` | `256` | Rows in a preset, random or flat map. |
 | `rabbits` | `100` | Initial rabbit count. |
-| `foxes` | `10` | Initial fox count. |
+| `foxes` | `30` | Initial fox count. `--evolve` starts with 10, or 8 with `--adaptive`. |
 | `food` | `50` | Initial carrot count. |
-| `rabbit_limit` | `400` | Maximum number of living rabbits. |
+| `rabbit_limit` | `200` | Maximum number of living rabbits. |
 
 | Movement and interactions | Default | Meaning |
 |---|---|---|
 | `rabbit_speed` | `3.0` | Rabbit speed in cells per simulated second. It is constant: every rabbit policy chooses only the turn, and `World._choose()` sets the speed to this value and rounds the turn to the nearest of the 8 allowed turns in `animals.RABBIT_TURNS`. |
 | `fox_speed` | `4.0` | Maximum speed for the random fox policy only. |
 | `vision` | `25.0` | Rabbit vision radius in cells. Fox sensing has no distance limit. |
-| `catch_radius` | `0.5` | Maximum capture distance in cells. |
-| `eat_radius` | `0.8` | Maximum distance to eat a carrot, in cells. |
+| `catch_radius` | `1` | Maximum capture distance in cells. |
+| `eat_radius` | `1` | Maximum distance to eat a carrot, in cells. |
 | `meals_per_birth` | `3` | Meals per rabbit required for each birth, subject to the population limit. |
 | `respawn_seconds` | `1.5` | Simulated seconds before an eaten carrot is replaced. |
 | `fox_sprint_range` | `10.0` | Foxes chase the nearest rabbit with a straight path over land. When none is visible, they wander at cruising speed with random turns of up to 25° per decision. Acceleration starts at this distance. Speed changes linearly between the three distance settings. |
@@ -227,7 +229,8 @@ The eight original maps are stored as 64 × 32 NumPy grids. [maps.py](maps.py) r
 | [tests/test_training.py](tests/test_training.py) | Checks for the existing trainer using a test fixture with eight constant outputs. The fixture contains no network layers. |
 | [tests/test_rabbit_model.py](tests/test_rabbit_model.py) | The Transformer: output shape and size, equal start scores, padding has no effect, step order matters, same scores with and without gradients, fixed positional encoding, and one training run. |
 | [tests/test_batch_generator.py](tests/test_batch_generator.py) | Splits, the batch generator, trainer reuse across runs, saved batches and returns. |
-| [tests/test_scripts.py](tests/test_scripts.py) | `train.py` then `run_test.py` end to end on a tiny world; testing on a different world is flagged. |
+| [tests/test_scripts.py](tests/test_scripts.py) | `train.py` then `run_test.py` end to end on a tiny world; testing on a different world is flagged; `--start-from` loads the earlier weights; validation/testing score the given model, not the starting weights. |
+| [tests/test_experiment.py](tests/test_experiment.py) | `run_experiment.py` end to end on tiny worlds: both versions share stage 1 and the budget, and differ only in the penalty. |
 | [requirements.txt](requirements.txt) | NumPy and pygame-ce dependencies. PyTorch is an optional dependency for the neural controller and trainer tests. |
 | [.gitignore](.gitignore) | Exclusions for generated runs, saved maps, weights, local environments and caches. |
 | `README.md` | This guide to project files, configuration and future implementation locations. |
