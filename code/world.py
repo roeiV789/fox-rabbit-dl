@@ -77,7 +77,13 @@ class World:
             raise ValueError(
                 f"Need {c.rabbits + c.foxes + c.food} distinct land cells. Map has {len(self.cells)}"
             )
-        if trainer is not None:
+        if c.learning == "neat":
+            from neat_trainer import NeatTrainer
+
+            if trainer is not None or model_factory is not None:
+                raise ValueError("NEAT creates its own per-rabbit networks")
+            self.trainer = NeatTrainer(c)
+        elif trainer is not None:
             # Reusing a trainer keeps one network learning across many runs.
             if c.rabbit_brain != "neural":
                 raise ValueError("A trainer can only be reused with rabbit_brain='neural'")
@@ -101,12 +107,14 @@ class World:
         if self.rescue_if_needed():
             self.sim.set_animals([*self.lives, *foxes])
         self.log.sample(self)
+        if c.learning == "neat" and c.rescue:
+            self.trainer.minutes[0] = self.trainer.snapshot(self)
 
     @property
     def time(self):
         return self.tick / self.c.physics_hz
 
-    def _rabbit(self, position, parent=None, *, mutation_std=None):
+    def _rabbit(self, position, parent=None, *, mutation_std=None, register=True):
         uid = self.next_uid
         self.next_uid += 1
         rng = Random(f"rabbit/{self.c.seed}/{uid}")
@@ -122,7 +130,7 @@ class World:
             info.parent = parent.uid
             info.generation = parent.generation + 1
         self.lives[a] = info
-        if self.trainer:
+        if self.trainer and register:
             self.trainer.add(uid, info.parent, mutation_std=mutation_std)
         return a
 
@@ -196,7 +204,10 @@ class World:
         # groups to cross the threshold. Only the original survivors reproduce.
         groups = 1 + (self.c.RESCUE_THRESHOLD - len(self.lives)) // self.c.RESCUE_SIZE
         parents = list(self.lives.values())
-        self.spawn_rng.shuffle(parents)
+        if self.c.learning == "neat":
+            parents = list(self.trainer.species.rescue_order(parents, self.time, self.spawn_rng))
+        else:
+            self.spawn_rng.shuffle(parents)
         for i in range(groups * self.c.RESCUE_SIZE):
             parent = parents[i % len(parents)]
             for _ in range(64):
@@ -205,7 +216,7 @@ class World:
                     break
             # The saved rescue count keeps the cycle aligned across resumes.
             rates = self.c.RESCUE_MUTATIONS
-            sigma = rates[self.log.rescue_births % len(rates)]
+            sigma = None if self.c.learning == "neat" else rates[self.log.rescue_births % len(rates)]
             child = self._rabbit(pos, parent, mutation_std=sigma)
             self.log.event(self.time, "rescue", parent.uid, pos, self.lives[child].uid)
 
@@ -285,6 +296,8 @@ class World:
             self._end_interval(final=bool(self.done))
         if self.tick % c.physics_hz == 0 or self.done:
             self.log.sample(self)
+            if c.learning == "neat" and self.lives and self.tick % (30 * c.physics_hz) == 0:
+                self.trainer.sample(self)
         if self.on_boundary and not self.in_interval:
             self.on_boundary(self)
 

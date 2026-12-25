@@ -2,7 +2,88 @@
 
 Meadow Lab simulates rabbits, foxes and food on a grid of land and water. Animals move continuously between cells. [main.py](main.py) is the entry point for both interactive and headless runs.
 
-## Continuous evolution
+## Asexual NEAT
+
+Run these commands from `code`. NumPy evaluates the networks, PyTorch saves and
+loads checkpoints, and pygame-ce displays the interactive viewer. With the project
+requirements and PyTorch installed, start a new run with one of the following commands.
+
+```powershell
+# Interactive, with the default checkpoint genome/neat.pt
+python main.py --neat
+
+# Separate adaptive experiment with its own checkpoint and report
+python main.py --neat --adaptive --headless --minutes 15 --checkpoint genome/neat1.pt
+```
+
+To watch the second experiment for two more simulated minutes, run
+
+```powershell
+python main.py --neat --resume --minutes 2 --checkpoint genome/neat1.pt
+```
+
+Use `--headless` to continue training without opening a window. The default
+duration is 120 simulated seconds. A short run may finish before any hidden
+neurons appear. Open the matching HTML file (by default `genome/neat.html`)
+to inspect the best living network or choose any living rabbit by ID. Use the
+arrows to browse, click a neuron to isolate its connections and hover over an
+edge to see its weight. Disabled connections can be shown as dashed lines.
+Selecting a rabbit pauses refresh. Recheck **Refresh every 3 seconds** to
+follow the selection until that rabbit dies, then the report returns to the leader.
+The charts track topology, species, fitness, structural changes and inference
+time from the beginning of the run. The species chart shows the six largest
+groups across the run separately and combines the rest.
+
+### Inheritance and selection
+
+This continuous NEAT variant has asexual reproduction only. Founders independently
+initialize all 104 connections from the 13 current observation features to the
+eight turn scores, with eight zero biases and no hidden neurons. They use one
+observation per decision. The Transformer uses a history of up to 16 observations.
+Policies stay fixed during life. Turn selection uses temperature 0.1 by default.
+Set `--temperature 0` for deterministic argmax.
+
+Every third carrot produces a child of the rabbit that ate it, subject to the
+population limit. Every child, including each rescue child, inherits exactly one
+parent's genome. Independent mutation draws can leave an exact copy. A split
+disables one connection and inserts a tanh neuron with incoming weight 1 and
+the original outgoing weight. New edges follow the feedforward order, including
+disabled edges when checking for cycles. A persistent registry identifies
+matching connections and splits across lineages.
+
+At 20 survivors, the simulator selects five rescue parents without replacement.
+Each parent's weight is `(3 × natural offspring + meals + 0.01 × seconds alive) / species size`.
+If all remaining fitness scores are zero, weights use inverse species size alone.
+Rescues earn no reproduction credit. Only original survivors are eligible within
+a rescue event. Species affect rescue selection only. Foxes and natural births
+continue to decide survival and reproduction.
+
+Each newborn joins the closest compatible species or starts a new one. Assignments
+refresh every 30 simulated seconds. Distance is six times the number of unmatched
+connection genes divided by the larger genome's connection count, plus the mean
+absolute weight difference across matching genes. The default threshold is 0.36.
+
+### NEAT options
+
+| Option | Default | Effect |
+|---|---:|---|
+| `--weight-rate` | 0.80 | Probability of perturbing all connection weights |
+| `--bias-rate` | 0.20 | Probability of perturbing all output and hidden biases |
+| `--node-rate` | 0.03 | Probability of attempting one split |
+| `--connection-rate` | 0.05 | Probability of adding a forward connection if space exists |
+| `--toggle-rate` | 0.01 | Probability of switching one connection on or off |
+| `--mutation-std` | 0.10 | Gaussian noise standard deviation for weight and bias changes |
+| `--species-threshold` | 0.36 | Maximum compatibility distance, set when starting a run |
+
+Both birth types use these settings. Rates and noise can change on resume.
+The checkpoint preserves the population, living rabbits' parent IDs and fitness
+components, species, innovations, partial minute counters and random streams.
+Inference times measure wall time and will vary between runs. Use the same
+mode and path on resume. Transformer checkpoints require `--evolve`.
+Both modes support `--every`, `--adaptive`, `--no-adaptive` and the population
+and environment settings described below.
+
+## Continuous Transformer evolution
 
 From this directory, run a new population and then extend the same simulation.
 Use --minutes for the duration of each run, or --seconds for seconds. On resume,
@@ -57,13 +138,14 @@ window spans stages. New foxes spawn outside immediate capture range.
 Each snapshot contains only living rabbits' weights. A capture frees the model
 immediately in memory. The previous snapshot stays intact until the next save.
 Open genome/evolution.html in a browser to follow the graph in either mode.
-The report refreshes every three real seconds. All six charts share up to
-1,440 completed simulation minutes. Lifespan is sampled at each minute end.
+The report refreshes every three real seconds. In both evolution modes all
+time axes run from zero to the current simulation time. Samples are saved at
+minute boundaries with a live endpoint for the unfinished minute.
 The birth and rescue charts count natural births and individual rescue children per minute,
 including minutes with zero events. Lines show 10-minute trailing means.
-Totals include the current partial minute, which is excluded from the charts.
-Minute history persists across resumes. Older saves without history start
-tracking at the next minute boundary.
+The current bar counts events so far in the partial minute. The trailing
+mean only uses completed minutes. Checkpoints retain the full minute history
+across resumes. Older saves that dropped early data show a gap.
 The environment panels show the living population, fox count and configured carrot
 supply (including pending respawns) at minute end, before any adjustment for the
 next interval. Older runs show gaps where history is unavailable. Recent population
@@ -172,7 +254,7 @@ The `Config` class at the top of [main.py](main.py) contains all 44 experiment s
 |---|---|---|
 | `rabbit_brain` | `"random"` | Rabbit controller. Options are `random`, `forage` and `neural`. The neural option requires a model. |
 | `fox_brain` | `"chase"` | Options are `chase` and `random`. Chasing foxes within 2 cells of each other vary their approach angles using the simulation seed. They aim directly at prey within 1 cell or when a detour would cross water. |
-| `learning` | `"none"` | Current mode selector. The experimental `evolution`, `rl` and `hybrid` options require a neural controller. |
+| `learning` | `"none"` | The `evolution`, `neat`, `rl` and `hybrid` options require a neural controller. Use `--neat` for continuous asexual NEAT. |
 | `history` | `16` | Maximum observations retained per rabbit. |
 | `food_reward` | `1.0` | Reward assigned for eating a carrot. |
 | `birth_reward` | `0.0` | Additional reward assigned to the parent at birth. Off by default: births already follow from meals. |

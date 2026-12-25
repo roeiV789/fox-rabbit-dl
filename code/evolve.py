@@ -1,12 +1,12 @@
 """Continuous natural selection. Checkpoint at whole simulated seconds."""
 from dataclasses import asdict, replace
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 
 import torch
 
 from animals import Action, Fox
-from main import (ADAPTIVE_MAX_FOXES, Config, EVOLUTION_FOXES, EVOLUTION_TEMPERATURE,
+from main import (ADAPTIVE_MAX_FOXES, Config, EVOLUTION_FOXES, EVOLUTION_TEMPERATURE, NEAT_RATES,
                   create_run, validate)
 
 COUNTERS = ("births", "rescue_births", "caught", "meals", "decisions", "founder_births")
@@ -33,7 +33,7 @@ def adapt(world):
         reconfigure(world, settings)
 
 
-def new_world(**settings):
+def new_world(*, neat=False, **settings):
     if settings.get("adaptive"):
         settings.setdefault("rabbits", 30)
         foxes, food = difficulty_targets(settings["rabbits"])
@@ -41,7 +41,10 @@ def new_world(**settings):
         settings.setdefault("food", food)
     settings.setdefault("temperature", EVOLUTION_TEMPERATURE)
     settings.setdefault("foxes", EVOLUTION_FOXES)
-    return create_run(Config(learning="evolution", rabbit_brain="neural", rescue=True,
+    if neat:
+        settings.setdefault("mutation_std", 0.1)
+        settings.setdefault("history", 1)
+    return create_run(Config(learning="neat" if neat else "evolution", rabbit_brain="neural", rescue=True,
                              graphics=False, save_results=False, save_weights=False, **settings))
 
 
@@ -76,20 +79,27 @@ def save(world, path):
     if world.in_interval or world.result is not None:
         raise ValueError("Save an active world at a decision boundary")
     t = world.trainer
+    neat = world.c.learning == "neat"
+    population = t.genomes if neat else t.models
     rabbits = []
     for rabbit, life in world.lives.items():
         fields = {k: v for k, v in vars(life).items() if k != "brain"}
         rabbits.append((motion(rabbit), fields, list(life.brain.history),
-                        t.models[life.uid].state_dict()))
-    state = dict(version=2, config=asdict(world.c), tick=world.tick, time=world.sim.time,
+                        population[life.uid].state_dict()))
+    state = dict(version=3 if neat else 2, config=asdict(world.c), tick=world.tick, time=world.sim.time,
                  next_uid=world.next_uid, rabbits=rabbits, food=world.sim.food,
                  foxes=[motion(f) for f in world.sim.foxes], respawns=list(world.respawns),
                  spawn_rng=world.spawn_rng.getstate(), food_rng=world.food_rng.getstate(),
-                 turns=t.turn_rng.get_state(),
-                 mutations=t.generator.get_state(), intervals=t.intervals,
                  counts={k: getattr(world.log, k) for k in COUNTERS}, series=world.log.series,
                  lifetimes=world.log.lifetimes, life_curve=world.log.life_curve,
                  minutes=world.log.minutes, environment=world.log.environment)
+    if neat:
+        state["neat"] = t.state_dict()
+    else:
+        # Keep version 2 snapshots readable by the original Transformer runner.
+        for key in (*NEAT_RATES, "species_threshold"):
+            state["config"].pop(key)
+        state.update(turns=t.turn_rng.get_state(), mutations=t.generator.get_state(), intervals=t.intervals)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -116,10 +126,12 @@ def reconfigure(world, settings):
     from random import Random
 
     allowed = {"adaptive", "foxes", "food", "mutation_std", "rabbit_limit", "temperature"}
+    if world.c.learning == "neat":
+        allowed.update(NEAT_RATES)
     unknown = settings.keys() - allowed
     if unknown:
-        raise ValueError("Resume can change only --adaptive, --foxes, --food, --temperature, --mutation-std and "
-                         "--rabbit-limit. Omit: " + ", ".join(sorted(unknown)))
+        raise ValueError("Resume cannot change " + ", ".join(sorted(unknown)) +
+                         ". Allowed overrides: " + ", ".join(sorted(allowed)))
     old = world.c
     c = replace(old, **settings)
     validate(c)
@@ -171,16 +183,21 @@ def reconfigure(world, settings):
     sim.update_inputs()
 
 
-def resume(path, **settings):
+def resume(path, *, neat=None, **settings):
     path = Path(path)
     pending = pending_path(path)
     if pending.exists() and (not path.exists() or pending.stat().st_mtime_ns > path.stat().st_mtime_ns):
         print(f"Recovering latest checkpoint from {pending}", flush=True)
         path = pending
     state = torch.load(path, map_location="cpu", weights_only=True)
-    if state.get("version") not in (1, 2):
-        raise ValueError("Expected an evolution checkpoint, version 1 or 2")
+    if state.get("version") not in (1, 2, 3):
+        raise ValueError("Expected an evolution checkpoint, version 1, 2 or 3")
     c = Config(**state["config"])
+    is_neat = c.learning == "neat"
+    if is_neat != (state["version"] == 3) or is_neat != ("neat" in state):
+        raise ValueError("Inconsistent evolution checkpoint format")
+    if neat is not None and neat != is_neat:
+        raise ValueError("This checkpoint requires " + ("--neat" if is_neat else "--evolve"))
     # Upgrade the old zero default once. New saves preserve explicit zero.
     if state["version"] == 1 and c.temperature == 0:
         c = replace(c, temperature=EVOLUTION_TEMPERATURE)
@@ -194,10 +211,13 @@ def resume(path, **settings):
     world.tick = state["tick"]
     world.sim.time = state["time"]
     world.lives.clear()
-    t.models.clear()
+    if is_neat:
+        t.restore(state["neat"], {fields["uid"]: genome for _, fields, _, genome in state["rabbits"]})
+    else:
+        t.models.clear()
     for data, fields, history, weights in state["rabbits"]:
         world.next_uid = fields["uid"]
-        rabbit = world._rabbit(data[0])
+        rabbit = world._rabbit(data[0], register=not is_neat)
         restore_motion(rabbit, data)
         life = world.lives[rabbit]
         for name in vars(life):
@@ -205,7 +225,8 @@ def resume(path, **settings):
                 setattr(life, name, fields[name])
         life.brain.history.extend(history)
         rabbit.inputs = rabbit.inputs._replace(carrots_eaten=life.meals % c.meals_per_birth)
-        t.models[life.uid].load_state_dict(weights)
+        if not is_neat:
+            t.models[life.uid].load_state_dict(weights)
     world.next_uid = state["next_uid"]
     for fox, data in zip(world.sim.foxes, state["foxes"], strict=True):
         restore_motion(fox, data)
@@ -215,10 +236,11 @@ def resume(path, **settings):
     world.respawns.extend(state["respawns"])
     world.spawn_rng.setstate(state["spawn_rng"])
     world.food_rng.setstate(state["food_rng"])
-    t.generator.set_state(state["mutations"])
-    if "turns" in state:
-        t.turn_rng.set_state(state["turns"])
-    t.intervals = state["intervals"]
+    if not is_neat:
+        t.generator.set_state(state["mutations"])
+        if "turns" in state:
+            t.turn_rng.set_state(state["turns"])
+        t.intervals = state["intervals"]
     for k in COUNTERS:
         setattr(world.log, k, state["counts"][k])
     world.log.series = state["series"][-120:]
@@ -261,11 +283,12 @@ def chart(world, path, *, retry=True):
     replace_with_retry(tmp, path, delays=(0.01, 0.03) if retry else ())
 
 
-def run_evolution(*, checkpoint=None, resume_run=False, seconds=None, every=None,
+def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None, every=None,
                   headless=False, speed=None, **settings):
     from math import isfinite
 
-    path = Path(checkpoint) if checkpoint else Path(__file__).parent / "genome" / "evolution.pt"
+    filename = "neat.pt" if neat else "evolution.pt"
+    path = Path(checkpoint) if checkpoint else Path(__file__).parent / "genome" / filename
     report = path.with_suffix(".html")
     if path.suffix.lower() != ".pt":
         raise ValueError("Use a .pt checkpoint path")
@@ -277,11 +300,11 @@ def run_evolution(*, checkpoint=None, resume_run=False, seconds=None, every=None
         raise ValueError("Speed must be positive")
     torch.set_num_threads(1)
     if resume_run:
-        world = resume(path, **settings)
+        world = resume(path, neat=neat, **settings)
     else:
         if path.exists() or pending_path(path).exists():
             raise ValueError(f"{path} exists. Use --resume or a different --checkpoint")
-        world = new_world(**settings)
+        world = new_world(neat=neat, **settings)
     world.c = world.trainer.c = replace(world.c, graphics=not headless, speed=speed or world.c.speed)
     validate(world.c)
     hz = world.c.physics_hz
@@ -290,8 +313,10 @@ def run_evolution(*, checkpoint=None, resume_run=False, seconds=None, every=None
 
     report_failures = 0
 
+    mutation = (f"Asexual NEAT | mutation std {world.c.mutation_std}" if neat else
+                f"natural mutation std {world.c.mutation_std} | rescue std {sorted(set(world.c.RESCUE_MUTATIONS))}")
     print(f"Adaptive {world.c.adaptive} | Foxes {world.c.foxes} | carrots {world.c.food} | "
-          f"natural mutation std {world.c.mutation_std} | rescue std {sorted(set(world.c.RESCUE_MUTATIONS))} | temperature {world.c.temperature} | limit {world.c.rabbit_limit}")
+          f"{mutation} | temperature {world.c.temperature} | limit {world.c.rabbit_limit}")
 
     def update_report(w):
         # The browser may briefly lock the HTML during automatic refresh.
@@ -315,18 +340,25 @@ def run_evolution(*, checkpoint=None, resume_run=False, seconds=None, every=None
     def print_status(w):
         log = w.log
         mean = f"{log.life_curve[-1][1]:.2f}s" if log.life_curve else "--"
+        extra = f" | species {len(w.trainer.species.representatives)}" if neat else ""
         print(f"{w.time:g}s | {w.time / 60:.2f} min | alive {len(w.lives)} | births {log.births} | "
               f"rescued {log.rescue_births} | caught {log.caught} | avg lifespan {mean} | "
-              f"foxes {w.c.foxes} | food {w.c.food}",
+              f"foxes {w.c.foxes} | food {w.c.food}{extra}",
               flush=True)
 
+    next_report = 0.0
+
     def boundary(w):
+        nonlocal next_report
         if w.c.adaptive and w.tick % (30 * hz) == 0:
             adapt(w)
         if w.done or w.tick % (every * hz) == 0:
             save(w, path)
-        if w.done or w.tick % hz == 0:
+        # Full histories can be large. In accelerated runs a browser refresh
+        # need not write a new file for every simulated second after warmup.
+        if w.done or (w.tick % hz == 0 and (w.time <= 60 or monotonic() >= next_report)):
             update_report(w)
+            next_report = monotonic() + 1
         if w.done or (w.tick - start_tick) % (60 * hz) == 0:
             print_status(w)
 

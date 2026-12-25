@@ -128,13 +128,13 @@ class RunLog:
         self.series.append((world.time, len(sim.rabbits)))
         if world.c.rescue:
             del self.series[:-120]
-            if world.tick and world.tick % (60 * world.c.physics_hz) == 0:
+            if world.tick == 0:
+                self.environment[0] = (len(sim.rabbits), len(sim.foxes), world.c.food)
+            elif world.tick % (60 * world.c.physics_hz) == 0:
                 lifespan = self.life_curve[-1][1] if self.life_curve else None
                 self.minutes.append((world.time, self.births, self.rescue_births, lifespan))
-                del self.minutes[:-1441]
                 minute = world.tick // (60 * world.c.physics_hz)
                 self.environment[minute] = (len(sim.rabbits), len(sim.foxes), world.c.food)
-                self.environment.pop(minute - 1440, None)
         if self.directory:
             self.population.writerow(
                 (
