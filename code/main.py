@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 EVOLUTION_TEMPERATURE = 0.1
 EVOLUTION_FOXES = 10
 ADAPTIVE_MAX_FOXES = 50
+NEAT_RATES = ("weight_rate", "bias_rate", "node_rate", "connection_rate", "toggle_rate")
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ class Config:
     # ----- Policies and learning -----
     rabbit_brain: str = "forage"  # random | forage | neural
     fox_brain: str = "chase"  # chase | random
-    learning: str = "none"  # none | evolution | rl | hybrid
+    learning: str = "none"  # none | evolution | rl | hybrid | neat
     history: int = 16
     # Reward = carrots only. Births follow from meals and death ends future meals,
     # so neither gets an extra bonus or penalty by default.
@@ -77,6 +78,14 @@ class Config:
     save_results: bool = True
     record_transitions: bool = False  # One JSON line per rabbit decision, can be large
     output_dir: str = "runs"
+
+    # NEAT mutation probabilities per child, shared by natural and rescue births.
+    weight_rate: float = 0.8
+    bias_rate: float = 0.2
+    node_rate: float = 0.03
+    connection_rate: float = 0.05
+    toggle_rate: float = 0.01
+    species_threshold: float = 0.36
 
     @property
     def fox_chase_speed(self):
@@ -127,8 +136,8 @@ def validate(c):
     if c.adaptive and (not c.rescue or c.width * c.height < max(c.foxes, ADAPTIVE_MAX_FOXES) + max(c.food, 150) + 1):
         raise ValueError("Adaptive evolution requires sufficient space for foxes and food")
     if c.temperature < 0 or (c.temperature and not c.rescue):
-        raise ValueError("Use a nonnegative --temperature with --evolve")
-    if c.rescue and (c.learning != "evolution" or c.rabbits < 4 or c.rabbit_limit < c.RESCUE_THRESHOLD + c.RESCUE_SIZE):
+        raise ValueError("Use a nonnegative --temperature with --evolve or --neat")
+    if c.rescue and (c.learning not in ("evolution", "neat") or c.rabbits < 4 or c.rabbit_limit < c.RESCUE_THRESHOLD + c.RESCUE_SIZE):
         raise ValueError("Rescue needs evolution, at least 4 founders and capacity for 25")
     if c.rabbits > c.rabbit_limit:
         raise ValueError("rabbit_limit must be at least the initial rabbit count")
@@ -145,7 +154,12 @@ def validate(c):
         "chase",
     ):
         raise ValueError("Unknown brain. See Config in main.py")
-    if c.learning not in ("none", "rl", "evolution", "hybrid"):
+    if c.learning == "neat":
+        if c.load_weights or c.history != 1:
+            raise ValueError("NEAT uses a single observation and its own checkpoints")
+        if any(not 0 <= getattr(c, key) <= 1 for key in NEAT_RATES) or c.species_threshold <= 0:
+            raise ValueError("NEAT rates must be in [0, 1] and --species-threshold must be positive")
+    if c.learning not in ("none", "rl", "evolution", "hybrid", "neat"):
         raise ValueError("Unknown learning method")
     if (c.learning != "none" or c.load_weights) and c.rabbit_brain != "neural":
         raise ValueError("Learning and weight loading require rabbit_brain='neural' and a model")
@@ -212,7 +226,7 @@ def parse_args(argv=None):
     p.add_argument("--food", type=int)
     p.add_argument("--rabbit", dest="rabbit_brain", choices=("random", "forage", "neural"))
     p.add_argument("--fox", dest="fox_brain", choices=("random", "chase"))
-    p.add_argument("--learning", choices=("none", "rl", "evolution", "hybrid"))
+    p.add_argument("--learning", choices=("none", "rl", "evolution", "hybrid", "neat"))
     p.add_argument("--weights", dest="load_weights")
     p.add_argument("--record", action="store_true", help="Log all rabbit decisions as JSONL")
     p.add_argument("--no-save", action="store_true", help="Do not create any run files")
@@ -221,9 +235,15 @@ def parse_args(argv=None):
         "--all-maps", action="store_true", help="Run eight separate headless evaluations"
     )
     p.add_argument("--adaptive", action=argparse.BooleanOptionalAction, default=None,
-                   help="Adjust foxes and food every 30 simulation seconds with --evolve")
-    p.add_argument("--evolve", action="store_true", help="Continuous Transformer evolution with rescue and autosave")
-    p.add_argument("--mutation-std", type=float, help="Founder and natural birth noise. Rescue births use a fixed mix.")
+                   help="Adjust foxes and food every 30 simulation seconds with --evolve or --neat")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--evolve", action="store_true", help="Continuous Transformer evolution with rescue and autosave")
+    mode.add_argument("--neat", action="store_true", help="Continuous asexual NEAT with rescue and autosave")
+    for key in NEAT_RATES:
+        p.add_argument("--" + key.replace("_", "-"), type=float,
+                       help=f"NEAT probability per child (default {getattr(Config, key)})")
+    p.add_argument("--species-threshold", type=float, help="NEAT compatibility threshold (default 0.36)")
+    p.add_argument("--mutation-std", type=float, help="Noise for NEAT children (0.1) or Transformer founders and natural births (0.01)")
     p.add_argument("--temperature", type=float, help=f"Evolution turn sampling (default {EVOLUTION_TEMPERATURE}, 0 = argmax)")
     p.add_argument("--rabbit-limit", type=int)
     p.add_argument("--meals-per-birth", type=int)
@@ -232,26 +252,35 @@ def parse_args(argv=None):
     p.add_argument("--speed", type=float, help="Display speed multiplier")
     p.add_argument("--resume", action="store_true",
                    help="Continue evolution, optionally changing --foxes, --food, --mutation-std or --rabbit-limit")
-    p.add_argument("--checkpoint", help="Evolution snapshot path (default code/genome/evolution.pt)")
+    p.add_argument("--checkpoint", help="Snapshot (default code/genome/evolution.pt or code/genome/neat.pt)")
     p.add_argument("--every", type=int, help="Autosave interval in simulated seconds")
     args = vars(p.parse_args(argv))
     minutes = args.pop("minutes")
     if minutes is not None:
         args["seconds"] = round(minutes * 60, 10)
-    if args.pop("evolve"):
+    evolve = args.pop("evolve")
+    neat = args.pop("neat") or args["learning"] == "neat"
+    if neat and evolve:
+        p.error("Choose either --neat or --evolve")
+    if not neat and any(args[k] is not None for k in (*NEAT_RATES, "species_threshold")):
+        p.error("NEAT mutation rates and species threshold require --neat")
+    if evolve or neat:
+        flag = "--neat" if neat else "--evolve"
         for key in ("all_maps", "record", "no_save", "output_dir", "load_weights"):
             if args.pop(key):
-                p.error(f"--{key.replace('_', '-')} is incompatible with --evolve")
+                p.error(f"--{key.replace('_', '-')} is incompatible with {flag}")
         for key, expected in (("map_source", "flat"), ("rabbit_brain", "neural"),
-                              ("learning", "evolution")):
+                              ("learning", "neat" if neat else "evolution")):
             if args.pop(key) not in (None, expected):
-                p.error(f"--evolve requires {key}={expected}")
+                p.error(f"{flag} requires {key}={expected}")
+        if neat:
+            args["neat"] = True
         args["resume_run"] = args.pop("resume")
         return {k: v for k, v in args.items() if v is not None}, False
     if args.pop("adaptive") is not None:
-        p.error("--adaptive requires --evolve")
+        p.error("--adaptive requires --evolve or --neat")
     if args.pop("resume") or args.pop("checkpoint") or args.pop("every") is not None:
-        p.error("--resume, --checkpoint and --every require --evolve")
+        p.error("--resume, --checkpoint and --every require --evolve or --neat")
     all_maps = args.pop("all_maps")
     if args.pop("headless") or all_maps:
         args["graphics"] = False

@@ -4,16 +4,30 @@
 
 Deep Learning (0460217) course project by Roei Vager and Kadan Hezroni.
 
-Rabbits forage, reproduce and avoid foxes in a configurable simulation. Every rabbit uses the same
-PyTorch Transformer policy. We compare three ways of training it:
+Rabbits forage, reproduce and avoid foxes in a configurable simulation. The project
+includes fixed-architecture Transformer policies and asexual NEAT networks that can grow at birth.
 
 | Method | During life | Offspring inherit |
 |---|---|---|
 | Neuro-evolution | Weights fixed | Parent's weights + small random mutations |
+| Asexual NEAT | Weights and architecture fixed | One parent's genome with possible weight, bias and topology mutations |
 | Reinforcement learning | Backprop updates from reproduction rewards | Learned weights, copied exactly |
 | Hybrid | Backprop updates from reproduction rewards | Learned weights + small random mutations |
 
 We train on one map and compare offspring per rabbit, computational cost, and performance on unseen maps.
+
+## Run asexual NEAT
+
+From the repository root, start a run and then extend it using the same checkpoint.
+
+```powershell
+cd code
+python main.py --neat --adaptive --headless --minutes 15
+python main.py --neat --resume --minutes 2
+```
+
+The second command displays the simulation. See the [NEAT instructions](code/README.md#asexual-neat)
+for mutation controls, the live report and checkpoint details.
 
 ## Repository layout
 
