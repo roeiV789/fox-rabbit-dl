@@ -1,0 +1,70 @@
+{
+ "model": "rabbit_model",
+ "weights": "runs\\experiments\\fox_penalty\\seed0\\no_penalty\\model_best.pt",
+ "world": {
+  "width": 512,
+  "height": 256,
+  "rabbits": 100,
+  "foxes": 30,
+  "seconds": 120.0
+ },
+ "same_world_as_training": true,
+ "seeds_per_food": 10,
+ "summary": [
+  {
+   "split": "test_same_range",
+   "food": 30,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.052000000000000005,
+   "offspring_per_founder_std": 0.02181742422927143,
+   "carrots_per_founder_mean": 0.7090000000000001,
+   "carrots_per_founder_std": 0.12621014222319854,
+   "caught_fraction_mean": 0.984986429072342,
+   "extinct_runs": 4
+  },
+  {
+   "split": "test_same_range",
+   "food": 50,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.15499999999999997,
+   "offspring_per_founder_std": 0.030740852297878794,
+   "carrots_per_founder_mean": 1.21,
+   "carrots_per_founder_std": 0.1744133022449836,
+   "caught_fraction_mean": 0.9861831781561679,
+   "extinct_runs": 3
+  },
+  {
+   "split": "test_same_range",
+   "food": 70,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.25,
+   "offspring_per_founder_std": 0.08062257748298549,
+   "carrots_per_founder_mean": 1.75,
+   "carrots_per_founder_std": 0.30351276744150324,
+   "caught_fraction_mean": 0.9506484391739927,
+   "extinct_runs": 2
+  },
+  {
+   "split": "test_outside_range",
+   "food": 15,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.019,
+   "offspring_per_founder_std": 0.011357816691600546,
+   "carrots_per_founder_mean": 0.384,
+   "carrots_per_founder_std": 0.05499090833947008,
+   "caught_fraction_mean": 0.9902436702836475,
+   "extinct_runs": 6
+  },
+  {
+   "split": "test_outside_range",
+   "food": 100,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.402,
+   "offspring_per_founder_std": 0.06779380502671319,
+   "carrots_per_founder_mean": 2.606,
+   "carrots_per_founder_std": 0.3826538906113461,
+   "caught_fraction_mean": 0.9131251456016285,
+   "extinct_runs": 1
+  }
+ ]
+}

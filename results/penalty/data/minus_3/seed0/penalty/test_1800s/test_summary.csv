@@ -1,0 +1,6 @@
+split,food,runs,offspring_per_founder_mean,offspring_per_founder_std,carrots_per_founder_mean,carrots_per_founder_std,caught_fraction_mean,extinct_runs,life_expectancy,life_expectancy_std,seconds_mean,survivors_mean,limit_fraction_mean
+test_same_range,30,1,1.24,0.0,31.48,0.0,0.8098434004474273,0,364.6508287292818,0.0,1800.0,170.0,0.0
+test_same_range,50,1,1.51,0.0,54.77,0.0,0.8312128922815946,0,326.3295918367347,0.0,1800.0,199.0,0.23320377568017767
+test_same_range,70,1,1.33,0.0,64.03,0.0,0.8760387811634349,0,247.30387351778657,0.0,1800.0,179.0,0.2059966685174903
+test_outside_range,15,1,0.95,0.0,11.85,0.0,0.7249357326478149,0,575.9,0.0,1800.0,107.0,0.0
+test_outside_range,100,1,1.12,0.0,87.72,0.0,0.9096415951539626,0,175.9795782463929,0.0,1800.0,179.0,0.1799000555247085

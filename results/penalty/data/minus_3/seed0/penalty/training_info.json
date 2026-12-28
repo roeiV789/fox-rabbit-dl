@@ -1,0 +1,51 @@
+{
+ "model": "rabbit_model",
+ "world": "full",
+ "world_settings": {
+  "width": 512,
+  "height": 256,
+  "rabbits": 100,
+  "foxes": 30,
+  "seconds": 120.0
+ },
+ "arguments": {
+  "model": "rabbit_model",
+  "world": "full",
+  "adaptive": false,
+  "runs": 5000,
+  "max_decisions": 2567378,
+  "validate_every": 10,
+  "patience": 5,
+  "validation_seeds": 10,
+  "stream": 0,
+  "seed": 0,
+  "start_from": "runs\\experiments\\fox_penalty_3\\seed0\\no_foxes",
+  "death_reward": -3.0,
+  "save_batches": false,
+  "out": "runs\\experiments\\fox_penalty_3\\seed0\\penalty",
+  "threads": 2,
+  "width": null,
+  "height": null,
+  "rabbits": null,
+  "foxes": null,
+  "seconds": null
+ },
+ "start_weights": "runs\\experiments\\fox_penalty_3\\seed0\\no_foxes\\model_last.pt",
+ "death_reward": -3.0,
+ "adaptive": false,
+ "started": "2026-12-28T11:10:08",
+ "finished": "2026-12-28T11:28:23",
+ "runs_played": 79,
+ "total_decisions": 2602077,
+ "stop_reason": "decision limit",
+ "wall_seconds": 1094.3,
+ "best_validation": {
+  "after_run": 60,
+  "total_decisions": 1745323,
+  "runs": 30,
+  "mean_direct_offspring_per_founder": 0.419,
+  "mean_carrots_per_founder": 2.6423333333333336,
+  "mean_caught_fraction": 0.40808109688209215,
+  "life_expectancy": 165.840192926045
+ }
+}

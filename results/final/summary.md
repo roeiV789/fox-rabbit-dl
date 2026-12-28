@@ -92,6 +92,7 @@ Mean ± spread between the three trainings. Offspring are per starting rabbit.
 
 - Three trainings show the spread only roughly.
 - The death penalty was chosen after one earlier comparison (seed 0, with and without it, see [rl_summary](../rl_summary/summary.md)). That comparison used the same short test games, so the short test is not completely untouched.
+- A stronger penalty (−3) gave safer rabbits with about the same number of offspring, see [the penalty experiment](../penalty/summary.md). These results use −1.
 - All tests use 30 foxes and one field size. Other values were not tested.
 - All networks were trained in 2-minute runs that start with 100 rabbits, so long games with nearly 200 rabbits are new to them.
 - The 200-rabbit limit cuts off the results with much food.

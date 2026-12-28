@@ -1,0 +1,9 @@
+{
+ "budget": 3000000,
+ "patience": 5,
+ "easy_runs": 5,
+ "penalty": -3.0,
+ "validate_every": 10,
+ "validation_seeds": 10,
+ "test_seeds": 10
+}
