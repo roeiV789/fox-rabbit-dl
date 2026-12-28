@@ -64,14 +64,19 @@ def measures(folders, test, key):
     return {food: values for food, values in found.items() if values}
 
 
+def average(name, trainings):
+    return f"{name}, average of {len(trainings)} trainings" if len(trainings) > 1 else name
+
+
 def by_carrots(ax, players, test, key, title):
     for name, (color, dash, folders) in players.items():
         data = measures(folders, test, key)
         if len(folders) > 1:
-            for food, values in data.items():
-                ax.plot([food] * len(values), values, "o", color=color, alpha=0.4, ms=5, mew=0)
+            for i, (food, values) in enumerate(data.items()):
+                ax.plot([food] * len(values), values, "o", color=color, alpha=0.4, ms=5, mew=0,
+                        label=None if i else f"{name}, each training")
         ax.plot(list(data), [statistics.mean(v) for v in data.values()], color=color, lw=2, ls=dash,
-                marker="o" if dash == "-" else None, ms=7, mec="white", label=name)
+                marker="o" if dash == "-" else None, ms=7, mec="white", label=average(name, folders))
     ax.set(title=title, xlabel=CARROT_LABEL, xticks=FOODS, ylim=(0, None))
 
 
@@ -169,13 +174,15 @@ def population_figure(players, out):
             continue
         for ax, food in zip(axes, FOODS):
             if len(curves) > 1:
-                for c in curves:
-                    ax.plot(*c[food], color=color, lw=1, alpha=0.4)
+                for i, c in enumerate(curves):
+                    ax.plot(*c[food], color=color, lw=1, alpha=0.4,
+                            label=None if i else f"{name}, each training")
             mean = [statistics.mean(v) for v in zip(*(c[food][1] for c in curves))]
-            ax.plot(curves[0][food][0][:len(mean)], mean, color=color, lw=2.2, label=name)
+            ax.plot(curves[0][food][0][:len(mean)], mean, color=color, lw=2.2,
+                    label=average(name, curves))
     for ax, food in zip(axes, FOODS):
         ax.axhline(LIMIT, color=INK, lw=1, ls=":")
-        ax.set(title=f"{food} carrots", xlabel="Minutes", xlim=(0, 30), ylim=(0, 270),
+        ax.set(title=f"{food} carrots", xlabel="Minutes", xlim=(0, 30), ylim=(0, 290),
                xticks=(0, 10, 20, 30))
     axes[0].set_ylabel("Living rabbits")
     axes[0].annotate("limit: 200 rabbits", (29.5, LIMIT), (0, 3), textcoords="offset points",
