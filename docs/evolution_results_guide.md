@@ -8,7 +8,7 @@ Trained networks and `code/genome` are skipped by Git, so pushing code alone doe
 
 ```
 git fetch origin
-git checkout rl-transformer-scripts
+git checkout main
 git pull
 pip install matplotlib
 cd code
