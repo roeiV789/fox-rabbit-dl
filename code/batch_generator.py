@@ -30,12 +30,12 @@ RUN_FIELDS = [
     "run", "seed", "food", "reason", "seconds", "decisions", "total_decisions", "batches",
     "carrots", "caught", "births", "founder_offspring", "direct_offspring_per_founder",
     "updates", "cpu_seconds", "update_seconds",
-    "start_rabbits", "start_foxes", "end_foxes", "end_food",
+    "start_rabbits", "start_foxes", "end_foxes", "end_food", "life_expectancy",
 ]
 BATCH_FIELDS = ["batch", "run", "seed", "food", "records", "rabbits", "carrots", "mean_return"]
 VALIDATION_FIELDS = [
     "after_run", "total_decisions", "runs", "mean_direct_offspring_per_founder",
-    "mean_carrots_per_founder", "mean_caught_fraction",
+    "mean_carrots_per_founder", "mean_caught_fraction", "life_expectancy",
 ]
 
 
@@ -117,19 +117,39 @@ def play(world):
     return world.finish()
 
 
+def pooled_life_expectancy(results, decision_hz):
+    """Seconds lived by all rabbits in all games / rabbits caught. None if nobody was caught."""
+    caught = sum(r["caught"] for r in results)
+    lived = sum(r["rabbit_decisions"] for r in results) / decision_hz
+    return lived / caught if caught else None
+
+
 def evaluate(model, specs, base_config):
-    """Run a frozen copy of the network on the given runs: no learning, highest-scoring turn."""
+    """Run a frozen copy of the network on the given runs: no learning, highest-scoring turn.
+
+    model can also be other rabbits with their own create_world(config), see
+    run_comparison_test.py.
+    """
     # load_weights=None: the frozen copy below is the model; don't reload starting weights over it.
     config = replace(base_config, rabbit_brain="neural", learning="none", save_results=False,
                      load_weights=None)
     results = []
     for spec in specs:
-        frozen = deepcopy(model)
-        world = create_run(spec.config(config), lambda **_: frozen)
-        results.append(play(world))
+        if hasattr(model, "create_world"):
+            world = model.create_world(spec.config(config))
+        else:
+            frozen = deepcopy(model)
+            world = create_run(spec.config(config), lambda **_: frozen)
+        result = play(world)
+        # Births stop at rabbit_limit, so a long game can be held back by it
+        full = [alive >= world.c.rabbit_limit for _, alive in world.log.series]
+        result["limit_fraction"] = sum(full) / len(full)
+        result["population"] = [(t, n) for t, n in world.log.series if t % 10 == 0 or t == world.time]
+        results.append(result)
     founders = [r["founders"] for r in results]
     return {
         "runs": len(results),
+        "life_expectancy": pooled_life_expectancy(results, base_config.decision_hz),
         "mean_direct_offspring_per_founder": float(
             np.mean([r["direct_offspring_per_founder"] for r in results])
         ),
@@ -245,6 +265,7 @@ def train(
                 "start_foxes": run_config.foxes,
                 "end_foxes": world.c.foxes,
                 "end_food": world.c.food,
+                "life_expectancy": result["life_expectancy"],
             }
             run_rows.append(row)
             if run_file:

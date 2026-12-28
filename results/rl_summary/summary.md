@@ -1,5 +1,7 @@
 # RL training summary (23 Dec 2026)
 
+> Earlier experiment with one seed. The final results with three seeds are in [results/final/summary.md](../final/summary.md).
+
 **Main result:** teaching rabbits to eat first, then adding foxes *and* a −1 penalty for being caught, gave the best RL model so far. On unseen games with 50 carrots it had **0.357 offspring per starting rabbit, against 0.155 without the penalty**, and 38% of rabbits were caught instead of 99%. This is one repeat (seed 0), so it still needs seeds 1 and 2.
 
 ## 1. How the training happened

@@ -1,0 +1,6 @@
+run,seed,food,reason,seconds,decisions,total_decisions,batches,carrots,caught,births,founder_offspring,direct_offspring_per_founder,updates,cpu_seconds,update_seconds,start_rabbits,start_foxes,end_foxes,end_food,life_expectancy
+1,134,39,time_limit,120.0,61605,61605,19,123,0,9,9,0.09,19,18.094,3.607,100,0,0,39,
+2,279,30,time_limit,120.0,65386,126991,19,219,0,35,34,0.34,19,14.062,2.923,100,0,0,30,
+3,436,50,time_limit,120.0,95873,222864,19,1029,0,100,89,0.89,19,22.016,4.379,100,0,0,50,
+4,117,46,time_limit,120.0,103283,326147,19,1239,0,100,84,0.84,19,23.672,4.747,100,0,0,46,
+5,842,44,time_limit,120.0,106475,432622,19,1352,0,100,85,0.85,19,24.641,4.907,100,0,0,44,

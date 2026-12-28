@@ -1,0 +1,42 @@
+{
+ "model": "rabbit_model",
+ "world": "easy",
+ "world_settings": {
+  "width": 128,
+  "height": 64,
+  "rabbits": 100,
+  "foxes": 0,
+  "seconds": 120.0
+ },
+ "arguments": {
+  "model": "rabbit_model",
+  "world": "easy",
+  "adaptive": false,
+  "runs": 5,
+  "max_decisions": null,
+  "validate_every": 0,
+  "patience": null,
+  "validation_seeds": 5,
+  "stream": 2,
+  "seed": 2,
+  "start_from": null,
+  "death_reward": 0.0,
+  "save_batches": false,
+  "out": "C:\\DL_Fox_Rabbit_project\\code\\runs\\experiments\\fox_penalty_val30\\seed2\\no_foxes",
+  "threads": 2,
+  "width": null,
+  "height": null,
+  "rabbits": null,
+  "foxes": null,
+  "seconds": null
+ },
+ "start_weights": null,
+ "death_reward": 0.0,
+ "adaptive": false,
+ "started": "2026-12-28T07:52:30",
+ "finished": "2026-12-28T07:53:18",
+ "runs_played": 5,
+ "total_decisions": 424859,
+ "stop_reason": "all runs played",
+ "wall_seconds": 48.7
+}

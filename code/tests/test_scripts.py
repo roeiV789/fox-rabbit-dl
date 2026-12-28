@@ -40,6 +40,51 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(len(rows), 5)
             self.assertTrue(all(int(r["seed"]) >= 2000 for r in rows))  # Test seeds only
 
+    def test_long_test_keeps_the_normal_one_and_workers_change_nothing(self):
+        import run_test
+        import train
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "training"
+            train.main(["--runs", "1", "--validate-every", "0", "--out", str(out), *TINY])
+            tables = []
+            for workers in ("1", "2"):
+                test_out = run_test.main([str(out), "--seeds-per-food", "1", "--seconds", "9",
+                                          "--workers", workers])
+                self.assertEqual(test_out.name, "test_9s")
+                with open(test_out / "test_runs.csv", newline="") as f:
+                    tables.append([{k: v for k, v in r.items() if k != "cpu_seconds"}
+                                   for r in csv.DictReader(f)])
+            self.assertEqual(tables[0], tables[1])
+            self.assertTrue(any(float(r["seconds"]) > 3 for r in tables[0]))
+            self.assertFalse((out / "test").exists())
+            self.assertTrue(json.loads((test_out / "test_summary.json").read_text())
+                            ["same_world_as_training"])  # Only the length differs
+
+    def test_life_expectancy_counts_rabbits_still_alive(self):
+        from dataclasses import replace
+
+        from main import Config, create_run
+
+        base = Config(width=30, height=20, rabbits=20, foxes=3, food=5, seconds=20, graphics=False,
+                      save_results=False)
+        for foxes in (3, 0):
+            world = create_run(replace(base, foxes=foxes))
+            deaths, starts = {}, {}
+            while not world.done:
+                world.step()
+                alive = {i.uid: i.born for i in world.lives.values()}
+                for uid in starts.keys() - alive.keys() - deaths.keys():
+                    deaths[uid] = world.time
+                starts.update(alive)
+            result = world.finish()
+            if not foxes:
+                self.assertIsNone(result["life_expectancy"])  # Nobody died
+                continue
+            lived = sum(deaths.get(uid, world.time) - born for uid, born in starts.items())
+            self.assertGreater(result["caught"], 0)
+            self.assertAlmostEqual(result["life_expectancy"], lived / result["caught"], delta=0.4)
+
     def test_test_on_another_world_is_flagged(self):
         import run_test
         import train

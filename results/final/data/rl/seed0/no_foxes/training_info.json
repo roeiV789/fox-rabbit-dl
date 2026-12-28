@@ -1,0 +1,42 @@
+{
+ "model": "rabbit_model",
+ "world": "easy",
+ "world_settings": {
+  "width": 128,
+  "height": 64,
+  "rabbits": 100,
+  "foxes": 0,
+  "seconds": 120.0
+ },
+ "arguments": {
+  "model": "rabbit_model",
+  "world": "easy",
+  "adaptive": false,
+  "runs": 5,
+  "max_decisions": null,
+  "validate_every": 0,
+  "patience": null,
+  "validation_seeds": 5,
+  "stream": 0,
+  "seed": 0,
+  "start_from": null,
+  "death_reward": 0.0,
+  "save_batches": false,
+  "out": "runs\\experiments\\fox_penalty_val30\\seed0\\no_foxes",
+  "threads": 2,
+  "width": null,
+  "height": null,
+  "rabbits": null,
+  "foxes": null,
+  "seconds": null
+ },
+ "start_weights": null,
+ "death_reward": 0.0,
+ "adaptive": false,
+ "started": "2026-12-27T22:01:20",
+ "finished": "2026-12-27T22:02:13",
+ "runs_played": 5,
+ "total_decisions": 432622,
+ "stop_reason": "all runs played",
+ "wall_seconds": 52.1
+}

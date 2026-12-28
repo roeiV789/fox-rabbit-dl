@@ -85,7 +85,7 @@ The current code (REINFORCE) adds up future carrots only until the end of each 3
 
 **C. Curriculum: start easy, then harder.**
 
-**Update, 23 Dec: RL no longer uses the adaptive rule in its main setup.** It trains without foxes first (128 × 64), then on the full field with 30 foxes, once without and once with a −1 penalty for being caught (`run_experiment.py`). Results are in `results/rl_summary/summary.md`. The final test is unchanged: 512 × 256, 100 rabbits, 30 foxes, `splits.test_runs`. The adaptive option described below still exists as `train.py --adaptive`.
+**Update, 23 Dec: RL no longer uses the adaptive rule in its main setup.** It trains without foxes first (128 × 64), then on the full field with 30 foxes and a −1 penalty for being caught (`run_experiment.py`). The version without the penalty was tried once (seed 0, 23 Dec) and dropped on 27 Dec: it did far worse. Final results with three seeds are in `results/final/summary.md`, and `docs/evolution_results_guide.md` explains how to add evolution. The final test is unchanged: 512 × 256, 100 rabbits, 30 foxes, `splits.test_runs`. The adaptive option described below still exists as `train.py --adaptive`.
 
 **Earlier decision (22 Dec): both methods use Kadan's rule.**
 
@@ -94,6 +94,7 @@ RL trains on the same 512 × 256 field as evolution, and `train.py --adaptive` c
 - **Remaining difference:** evolution's rescue acts the moment 20 rabbits are left; RL refills only at the start of the next run.
 - **Death penalty:** 0 in the main comparison, because evolution gets no hand-made survival bonus either. `--death-reward -1` is an optional extra RL experiment, reported separately.
 - **Final test:** always the fixed world (100 rabbits, 30 foxes, `splits.test_runs`), never the adaptive one.
+- **Long test (27 Dec):** the same fixed world and test seeds, 5 games per carrot count, 1,800 simulated seconds instead of 120 (`run_test.py --seconds 1800`). Networks stay frozen, with no rescue and no mutation. Measures offspring per founder, life expectancy (time lived by all rabbits / rabbits caught), rabbits alive at the end and games that died out. Both methods need the same length and the same 200-rabbit limit.
 - **Still missing for evolution:** a frozen test on those runs, a rule for choosing which rabbit's network to test, and CPU time saved in checkpoints.
 
 The earlier plan (small field first) is kept below for reference. The 128 × 64 results are a side experiment.

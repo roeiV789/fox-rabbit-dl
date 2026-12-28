@@ -166,6 +166,11 @@ class RunLog:
             "founder_offspring": self.founder_births,
             "direct_offspring_per_founder": self.founder_births / self.initial,
             "caught": self.caught,
+            # Rabbits only die by being caught, and some are still alive at the end. Total time
+            # lived / deaths counts them too. Averaging only the dead would be too low.
+            # Undefined (None) when nobody was caught.
+            "life_expectancy": (self.decisions / world.c.decision_hz / self.caught
+                                if self.caught else None),
             "meals": self.meals,
             "rabbit_decisions": self.decisions,
             "wall_seconds": perf_counter() - self.start,

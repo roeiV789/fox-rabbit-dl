@@ -1,0 +1,93 @@
+{
+ "model": "forage",
+ "world": {
+  "width": 512,
+  "height": 256,
+  "rabbits": 100,
+  "foxes": 30,
+  "seconds": 120.0
+ },
+ "seeds_per_food": 10,
+ "summary": [
+  {
+   "split": "test_same_range",
+   "food": 30,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.4109999999999999,
+   "offspring_per_founder_std": 0.043920382511995495,
+   "carrots_per_founder_mean": 2.429,
+   "carrots_per_founder_std": 0.13427211177307072,
+   "caught_fraction_mean": 0.2521823169112946,
+   "extinct_runs": 0,
+   "life_expectancy": 321.725340599455,
+   "life_expectancy_std": 48.44769920920727,
+   "seconds_mean": 120.0,
+   "survivors_mean": 109.1,
+   "limit_fraction_mean": 0.0
+  },
+  {
+   "split": "test_same_range",
+   "food": 50,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.704,
+   "offspring_per_founder_std": 0.06755738301621815,
+   "carrots_per_founder_mean": 3.9450000000000003,
+   "carrots_per_founder_std": 0.2795442719856731,
+   "caught_fraction_mean": 0.225119508024064,
+   "extinct_runs": 0,
+   "life_expectancy": 331.4875598086124,
+   "life_expectancy_std": 65.37664421022546,
+   "seconds_mean": 120.0,
+   "survivors_mean": 144.6,
+   "limit_fraction_mean": 0.0
+  },
+  {
+   "split": "test_same_range",
+   "food": 70,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.9200000000000002,
+   "offspring_per_founder_std": 0.07899367063252602,
+   "carrots_per_founder_mean": 5.529999999999999,
+   "carrots_per_founder_std": 0.38267479666160426,
+   "caught_fraction_mean": 0.1985405879682985,
+   "extinct_runs": 0,
+   "life_expectancy": 355.9433035714286,
+   "life_expectancy_std": 34.32062958117685,
+   "seconds_mean": 120.0,
+   "survivors_mean": 181.3,
+   "limit_fraction_mean": 0.0008264462809917355
+  },
+  {
+   "split": "test_outside_range",
+   "food": 15,
+   "runs": 10,
+   "offspring_per_founder_mean": 0.14500000000000002,
+   "offspring_per_founder_std": 0.03413209633175202,
+   "carrots_per_founder_mean": 1.175,
+   "carrots_per_founder_std": 0.13477759457714028,
+   "caught_fraction_mean": 0.3051417001073348,
+   "extinct_runs": 0,
+   "life_expectancy": 300.97707736389685,
+   "life_expectancy_std": 40.501777314287224,
+   "seconds_mean": 120.0,
+   "survivors_mean": 79.7,
+   "limit_fraction_mean": 0.0
+  },
+  {
+   "split": "test_outside_range",
+   "food": 100,
+   "runs": 10,
+   "offspring_per_founder_mean": 1.0270000000000001,
+   "offspring_per_founder_std": 0.05866003750424986,
+   "carrots_per_founder_mean": 7.203,
+   "carrots_per_founder_std": 0.7435327834063541,
+   "caught_fraction_mean": 0.20450658851946582,
+   "extinct_runs": 0,
+   "life_expectancy": 350.84453125,
+   "life_expectancy_std": 55.025013339262166,
+   "seconds_mean": 120.0,
+   "survivors_mean": 198.7,
+   "limit_fraction_mean": 0.10661157024793388
+  }
+ ]
+}

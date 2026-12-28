@@ -135,7 +135,7 @@ class GeneratorTests(unittest.TestCase):
             """Train with scripted validation scores. Returns (runs played, reason)."""
             left = iter(scores)
             fake = lambda *_: {"runs": 1, "mean_direct_offspring_per_founder": next(left),
-                               "mean_carrots_per_founder": 0.0, "mean_caught_fraction": 0.0}
+                               "mean_carrots_per_founder": 0.0, "life_expectancy": None, "mean_caught_fraction": 0.0}
             with mock.patch.object(batch_generator, "evaluate", fake):
                 result = batch_generator.train(
                     replace(self.base, seconds=1), splits.train_runs(len(scores)), self.factory,
