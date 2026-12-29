@@ -2,10 +2,11 @@
 from math import floor, log10
 
 
-def series(log):
+def series(log, *, last=None):
     """Return end minute, mean lifespan, natural births and rescue children."""
+    minutes = log.minutes if last is None else log.minutes[-(last + 1):]
     return [(int(b[0] // 60), b[3], b[1] - a[1], b[2] - a[2])
-            for a, b in zip(log.minutes, log.minutes[1:]) if b[0] - a[0] == 60]
+            for a, b in zip(minutes, minutes[1:]) if b[0] - a[0] == 60]
 
 
 def scale(maximum):
@@ -18,7 +19,7 @@ def time_x(minute, end):
     return 54 + (924 * minute / end if end else 0)
 
 
-def time_axis(end):
+def time_axis(end, offset=0):
     """Use the same elapsed-time axis for every metric, including legacy gaps."""
     ticks = [0]
     if end:
@@ -29,7 +30,7 @@ def time_axis(end):
         ticks.append(end)
     labels = []
     for minute in ticks:
-        label = f"{minute:.3f}".rstrip("0").rstrip(".")
+        label = f"{minute + offset:.3f}".rstrip("0").rstrip(".")
         anchor = "end" if len(label) > 5 and minute == end else "middle"
         labels.append(f'<text x="{time_x(minute, end):.2f}" y="168" text-anchor="{anchor}">{label}</text>')
     return "".join(labels)
@@ -66,7 +67,8 @@ def trace(segment):
 
 
 def graph(rows, column, unit=""):
-    end = rows[-1][0]
+    offset = max(0, rows[0][0] - 1)
+    end = rows[-1][0] - offset
     data = [(r[0], r[column]) for r in rows if r[column] is not None]
     latest = rows[-1][column]
     current = "--" if latest is None else (f"{latest:.1f}" if column == 1 else str(latest))
@@ -75,7 +77,7 @@ def graph(rows, column, unit=""):
     def y(value):
         return 146 - 128 * value / top
 
-    svg = [time_axis(end)]
+    svg = [time_axis(end, offset)]
     for i in range(5):
         value = top * i / 4
         svg.append(f'<path class="grid" d="M54 {y(value)}H978"/>'
@@ -87,9 +89,9 @@ def graph(rows, column, unit=""):
     segment = []
     hits = []
     for i, (m, v) in enumerate(data):
-        x = time_x(m, end)
+        x = time_x(m - offset, end)
         start = int(m) if m % 1 else max(0, m - 1)
-        left = time_x(start, end)
+        left = time_x(start - offset, end)
         width = x - left
         label = f"{v:.2f} s" if column == 1 else f"{v} " + ("rabbits" if column in (2, 3) else unit)
         when = f"Live at {m:.3f} min" if m % 1 else f"Minute {m}"
@@ -134,6 +136,8 @@ def timeline(world):
 
 
 def render(world, *, live=True):
+    if getattr(world, "long_run", None):
+        return world.long_run.report(world, live)
     log = world.log
     rows = timeline(world)
     end = world.time / 60
@@ -146,7 +150,7 @@ def render(world, *, live=True):
         if world.lives and (end % 1 or end not in history):
             history[end] = world.trainer.snapshot(world)
         rows = tuple((*r, *(history.get(r[0], {}).get(key) for key in METRICS)) for r in rows)
-    window = f"0 &ndash; {round(end, 3):g} simulated minutes"
+    window = f"{max(0, rows[0][0] - 1)} &ndash; {round(end, 3):g} simulated minutes"
     if not log.minutes or log.minutes[0][0] > 0:
         window += " &middot; Earlier samples unavailable in this checkpoint"
     life = f"{log.life_curve[-1][1]:.1f} s now" if log.life_curve else "No captures yet"

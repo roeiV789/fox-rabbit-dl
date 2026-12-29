@@ -71,6 +71,8 @@ class EvolvedPopulation:
 
 def load_evolution(path):
     """The living population and the training history from an evolution checkpoint."""
+    from evolve import latest_checkpoint
+    path = latest_checkpoint(path)
     state = torch.load(path, map_location="cpu", weights_only=True)
     config = state.get("config", {})
     if config.get("learning") != "evolution":
@@ -95,6 +97,8 @@ def load_evolution(path):
         "living_rabbits": len(state["rabbits"]),
         "config": config,
     }
+    if "long_run" in state:
+        info["training"] = state["long_run"]["summary"]
     return EvolvedPopulation([weights for *_, weights in state["rabbits"]]), info, history
 
 

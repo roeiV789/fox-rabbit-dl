@@ -6,6 +6,32 @@ from animals import RABBIT_TURNS
 from evolution_report import time_axis, time_x
 from neat_species import fitness
 
+INPUT_LABELS = [f"{target} {feature}" for target in ("Food", "Rabbit", "Fox")
+                for feature in ("sin", "cos", "distance", "visible")] + ["Birth progress"]
+
+
+def network_record(world, life):
+    genome = world.trainer.genomes[life.uid]
+    return dict(uid=life.uid, species=world.trainer.species.members[life.uid],
+                generation=life.generation, parent=life.parent,
+                fitness=round(fitness(life, world.time), 2), hidden=genome.hidden_order(),
+                biases=dict(genome.biases),
+                edges=[(g.source, g.target, g.weight, int(g.enabled)) for g in genome.genes.values()])
+
+
+def representatives(world):
+    """Sample two complementary views without changing the population or its RNGs."""
+    lives = world.lives.values()
+    best = max(lives, key=lambda life: (fitness(life, world.time), -life.uid))
+    largest = max(lives, key=lambda life: (len(world.trainer.genomes[life.uid].biases),
+                                           fitness(life, world.time), -life.uid))
+    minute = int(world.time // 60)
+    choices = [("Best fitness", best)]
+    if largest is not best:
+        choices.append(("Most hidden nodes", largest))
+    return {f"m{minute}_{life.uid}": dict(network_record(world, life), minute=minute, role=role)
+            for role, life in choices}
+
 
 METRICS = {
     "hidden": ("Mean hidden neurons", "nodes", "#275fba", "Average hidden nodes per living rabbit."),
@@ -19,7 +45,7 @@ METRICS = {
 }
 
 
-def network_panel(world):
+def network_panel(world, gallery=None):
     """Send compact graph data once, then draw only the selected rabbit locally."""
     t = world.trainer
     leader = max(world.lives.values(), key=lambda v: (fitness(v, world.time), -v.uid))
@@ -27,26 +53,25 @@ def network_panel(world):
     options = []
     for life in world.lives.values():
         uid = life.uid
-        genome = t.genomes[uid]
-        sid = t.species.members[uid]
-        score = round(fitness(life, world.time), 2)
-        hidden = genome.hidden_order()
-        rabbits[uid] = dict(species=sid, generation=life.generation, parent=life.parent,
-                            fitness=score, hidden=hidden, biases=genome.biases,
-                            edges=[(g.source, g.target, round(g.weight, 6), int(g.enabled))
-                                   for g in genome.genes.values()])
+        rabbits[uid] = r = network_record(world, life)
+        sid, score, hidden = r["species"], r["fitness"], r["hidden"]
         options.append(f'<option value="{uid}">#{uid} · Species {sid} · {len(hidden)} hidden · {score:.2f} fitness</option>')
-    labels = [f"{target} {feature}" for target in ("Food", "Rabbit", "Fox")
-              for feature in ("sin", "cos", "distance", "visible")] + ["Birth progress"]
-    data = json.dumps(dict(leader=leader.uid, inputs=labels, turns=RABBIT_TURNS, rabbits=rabbits),
+    archive = ""
+    if gallery:
+        rabbits.update(gallery)
+        entries = [f'<option value="{key}">Min {r["minute"]} · {r["role"]} · #{r["uid"]} · '
+                   f'{len(r["hidden"])} hidden</option>' for key, r in gallery.items()]
+        archive = '<optgroup label="Network history">' + ''.join(entries) + '</optgroup>'
+    data = json.dumps(dict(leader=leader.uid, inputs=INPUT_LABELS, turns=RABBIT_TURNS, rabbits=rabbits),
                       separators=(",", ":"), allow_nan=False)
     return f"""<section style="--accent:#08745e">
     <div class="row"><div><h2>Rabbit neural network <small id="identity"></small></h2>
     <p id="lineage"></p></div><div class="value"><b id="score"></b> <span>fitness</span>
     <p>{len(t.species.representatives)} living species</p></div></div>
     <div class="controls">
-    <label for="rabbit">Living rabbit</label>
-    <select id="rabbit"><option value="best">Best living network</option>{''.join(options)}</select>
+    <label for="rabbit">Network</label>
+    <select id="rabbit"><option value="best">Best living network</option>{archive}
+    <optgroup label="Living rabbits">{''.join(options)}</optgroup></select>
     <button type="button" id="previous" aria-label="Previous rabbit">←</button>
     <button type="button" id="next" aria-label="Next rabbit">→</button>
     <label><input type="checkbox" id="disabled"> Show disabled connections</label>
@@ -75,10 +100,11 @@ NETWORK_SCRIPT = r"""
     let focus = null;
 
     function draw() {
-        const uid = picker.value === 'best' ? leader : Number(picker.value);
-        const r = rabbits[uid];
+        const r = rabbits[picker.value === 'best' ? leader : picker.value];
+        const uid = r.uid;
         const enabled = r.edges.filter(edge => edge[3]);
-        el('identity').textContent = 'Rabbit #' + uid + ' · Species ' + r.species;
+        el('identity').textContent = 'Rabbit #' + uid + ' · Species ' + r.species +
+            (r.minute === undefined ? ' · Living' : ' · Minute ' + r.minute + ' · ' + r.role);
         el('lineage').textContent = (r.parent ? 'Parent #' + r.parent : 'Founder') +
             ' · Generation ' + r.generation + ' · ' + r.hidden.length + (r.hidden.length === 1 ? ' hidden node · ' : ' hidden nodes · ') +
             enabled.length + ' enabled connections';

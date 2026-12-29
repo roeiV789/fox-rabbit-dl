@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,26 @@ from viewer import View, font, play
 
 
 class ViewerTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "NEAT checkpoint dependency")
+    def test_neat_click_inspects_and_filters_the_selected_genome(self):
+        from evolve import new_world
+        world = new_world(neat=True, rabbits=20, foxes=0, node_rate=1)
+        v = View(world)
+        rabbit = world.sim.rabbits[-1]
+        before = world.trainer.state_dict()
+        v.click(v.point(rabbit.position))
+        v.draw()
+        self.assertIs(v.selected, rabbit)
+        genome = world.trainer.genomes[world.lives[rabbit].uid]
+        self.assertEqual(set(v.network_nodes), set(range(13)) | set(genome.biases))
+        node = genome.hidden_order()[0]
+        v.click(v.network_nodes[node])
+        v.draw()
+        self.assertEqual(v.focus_node, node)
+        v.click((v.network_rect.right - 32, v.network_rect.top + 20))
+        self.assertIsNone(v.selected)
+        self.assertEqual(before, world.trainer.state_dict())
+
     def setUp(self):
         pg.display.init()
         pg.font.init()

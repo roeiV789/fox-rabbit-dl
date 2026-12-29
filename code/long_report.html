@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@METHOD@ · Seed @SEED@</title>
+<style>
+body{margin:0 auto;padding:24px 16px;max-width:1120px;background:#f1f5f2;color:#173b32;font:15px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+header,nav,h2{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:16px}p,small{color:#526860;line-height:1.6}
+nav{position:sticky;top:0;background:#173b32;color:white;border-radius:10px;padding:12px 16px;margin:18px 0 12px}
+input[type=range]{flex:1;min-width:100px;accent-color:#65dbb5}output{font-weight:600}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));gap:12px}
+section{background:white;border:1px solid #dbe6e0;border-radius:14px;padding:16px}
+canvas{width:100%;height:142px;display:block;margin-top:12px;cursor:crosshair}
+footer{margin-top:16px}strong{font-size:20px}
+.row,.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row{justify-content:space-between}.value{text-align:right}.value b{font-size:22px}
+.controls{margin:12px 0}button,select{font:inherit;max-width:100%;padding:5px 9px;border-radius:7px;border:1px solid #adbfba;cursor:pointer}
+#network{width:100%;font-size:14px}#network circle{cursor:pointer}
+</style></head><body>
+<header><div><h1>@METHOD@ · Seed @SEED@</h1>
+<p>@STATE@ · @MINUTES@ simulated minutes</p></div>
+<label><input type="checkbox" id="live" @LIVE@> Auto-refresh</label></header>
+@NETWORKS@
+<p>Each chart spans the full run. Hover over a chart or use the slider and arrow keys to inspect a sample.</p>
+<nav><output id="time"></output><input id="cursor" type="range" min="0" step="1" aria-label="Training sample">
+<button id="latest">Latest</button></nav>
+<main id="charts"></main>
+<footer><p>All times are in minutes. Lifespan averages the last 100 captures, or all captures if fewer.
+Births exclude rescues. Food includes carrots waiting to respawn. Counts below each rate are cumulative.
+The line shows the mean in each horizontal pixel and the shading shows its range.</p></footer>
+<script id="samples" type="text/plain">@CSV@</script>
+<script>
+const el = id => document.getElementById(id);
+const lines = el('samples').textContent.trim().split(/[\r\n]+/);
+const keys = lines.shift().split(',');
+const data = Object.fromEntries(keys.map(k => [k, new Float64Array(lines.length)]));
+lines.forEach((line,i) => line.split(',').forEach((v,j) => {
+  data[keys[j]][i] = v === '' ? NaN : Number(v);
+}));
+const last = lines.length - 1, slider = el('cursor'), live = el('live');
+slider.max = last;
+slider.value = last;
+const fmt = v => Number.isFinite(v) ? v.toLocaleString('en-US',{maximumFractionDigits:2}) : '—';
+const metrics = [
+  ['Alive','rabbits','#006e58'], ['Average lifespan (min)','mean_last_100_lifespan','#19747e'],
+  ['Natural births / min','births','#275fba',true], ['Rescued / min','rescue_births','#b14b1b',true],
+  ['Caught / min','caught','#a22c4b',true], ['Carrots eaten / min','meals','#946508',true],
+  ['Foxes','foxes','#ac473c'], ['Food','carrots','#91720d'],
+  ['Decisions','decisions','#275fba'], ['Highest living generation','max_generation','#6947a4'],
+  ['Elapsed time (min)','wall_seconds','#39556e'], ['CPU time (min)','cpu_seconds','#39556e'],
+  ...@METRICS@
+];
+const panels = metrics.map(([title,key,color,rate]) => {
+  const card = document.createElement('section');
+  card.innerHTML = '<h2>'+title+'<strong></strong></h2><small></small><canvas></canvas>';
+  el('charts').append(card);
+  const canvas = card.querySelector('canvas');
+  const values = data[key].map((v,i) => rate ? (i ? (v-data[key][i-1])*60/(data.seconds[i]-data.seconds[i-1]) : NaN)
+    : (key.endsWith('_seconds') || key==='mean_last_100_lifespan' ? v/60 : v));
+  canvas.onpointermove = event => {
+    const f = (event.offsetX-60)/Math.max(1,canvas.clientWidth-76);
+    select(Math.round(Math.max(0,Math.min(1,f))*last));
+  };
+  return {card,canvas,values,color,key,rate};
+});
+function draw(panel){
+  const {canvas,values,color} = panel, width = canvas.clientWidth, ratio = window.devicePixelRatio || 1;
+  canvas.width = width*ratio; canvas.height = 142*ratio;
+  const ctx = canvas.getContext('2d'); ctx.scale(ratio,ratio);
+  const span = Math.max(1,width-76), x = i => 60+span*i/Math.max(1,last);
+  let top = 1;
+  for(const v of values) if(v>top) top=v;
+  const y = v => 112-100*v/top;
+  ctx.font='12px Segoe UI'; ctx.fillStyle='#50675e'; ctx.textAlign='right';
+  for(const v of [0,top/2,top]){
+    ctx.fillText(fmt(v),54,y(v)+4,52); ctx.fillStyle='#e1ece6';
+    ctx.fillRect(60,y(v),span,1); ctx.fillStyle='#50675e';
+  }
+  ctx.textAlign='left'; ctx.fillText(fmt(data.seconds[0]/60),60,135);
+  ctx.textAlign='right'; ctx.fillText(fmt(data.seconds[last]/60)+' min',width-16,135);
+  ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=1.7; ctx.beginPath();
+  for(let i=0;i<=last;){
+    const px = Math.floor(x(i));
+    let lo=Infinity,hi=-Infinity,total=0,n=0;
+    while(i<=last && Math.floor(x(i))===px){
+      const v=values[i++]; if(!Number.isFinite(v)) continue;
+      lo=Math.min(lo,v); hi=Math.max(hi,v); total+=v; n++;
+    }
+    if(!n) continue;
+    ctx.globalAlpha=0.25; ctx.fillRect(px,y(hi),1,y(lo)-y(hi)); ctx.globalAlpha=1;
+    ctx.lineTo(px,y(total/n)); ctx.fillRect(px-1,y(total/n)-1,2,2);
+  }
+  ctx.stroke();
+}
+function select(i){
+  slider.value=i; el('time').textContent='Minute '+fmt(data.seconds[i]/60);
+  for(const {card,values,key,rate,color} of panels){
+    const label=card.querySelector('strong'); label.style.color=color; label.textContent=fmt(values[i]);
+    card.querySelector('small').textContent=rate ? fmt(data[key][i])+' total' : '';
+  }
+}
+slider.oninput=()=>select(Number(slider.value));
+el('latest').onclick=()=>select(last);
+window.onresize=()=>panels.forEach(draw);
+panels.forEach(draw); select(last);
+setInterval(()=>{if(live.checked && !document.hidden && Number(slider.value)===last) location.reload()},15000);
+</script></body></html>

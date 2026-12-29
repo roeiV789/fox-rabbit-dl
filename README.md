@@ -7,6 +7,9 @@ Deep Learning (0460217) course project by Roei Vager and Kadan Hezroni.
 Rabbits forage, reproduce and avoid foxes in a configurable simulation. The project
 includes fixed-architecture Transformer policies and asexual NEAT networks that can grow at birth.
 
+[Seed 42 adaptive training runs](results/adaptive_seed42/README.md) include the trained populations,
+intermediate checkpoints, minute logs and interactive reports for both evolutionary methods.
+
 | Method | During life | Offspring inherit |
 |---|---|---|
 | Neuro-evolution | Weights fixed | Parent's weights + small random mutations |

@@ -13,6 +13,65 @@ from main import cli, parse_args
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "Checkpoints require PyTorch")
 class NeatEvolutionTests(unittest.TestCase):
+    def test_extended_neat_stops_and_restores_all_200_genomes(self):
+        import csv
+        from unittest.mock import patch
+        from evolve import new_world, resume
+
+        w = new_world(neat=True, rabbits=199, foxes=0, food=1, adaptive=True,
+                      stop_at_limit=True, node_rate=1, seed=42)
+        rabbit = w.sim.rabbits[0]
+        w.lives[rabbit].meals = 2
+        w.sim.food = (rabbit.position,)
+        args = ["--neat", "--adaptive", "--until-minutes", "4000", "--stop-at-limit",
+                "--rabbit-limit", "200", "--checkpoint", str(self.path)]
+        with patch("evolve.new_world", return_value=w), patch("viewer.play", side_effect=lambda v: v.step()):
+            cli(args)
+        loaded = resume(self.path, neat=True)
+        self.assertEqual(loaded.tick, 1)
+        self.assertEqual(len(loaded.trainer.genomes), 200)
+        self.assertEqual(loaded.trainer.genomes, w.trainer.genomes)
+        self.assertEqual(loaded.trainer.state_dict(), w.trainer.state_dict())
+        self.assertEqual(loaded.saved_run["summary"]["stop_reason"], "rabbit_limit")
+        self.assertEqual(loaded.saved_run["summary"]["target_seconds"], 240000)
+        with self.path.with_suffix(".csv").open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([row["rabbits"] for row in rows], ["199", "200"])
+        self.assertEqual(rows[-1]["largest"], "1")
+        html = self.path.with_suffix(".html").read_text(encoding="utf8")
+        self.assertIn("Network history", html)
+        self.assertIn("Best living network", html)
+        self.assertIn("Mean hidden neurons", html)
+        self.assertIn("NEAT · Seed 42", html)
+
+    def test_graphical_close_resume_and_historical_networks(self):
+        from unittest.mock import patch
+        from evolve import resume
+
+        def simulate_close(w):
+            self.assertTrue(w.c.graphics)
+            w.tick = 600 * w.c.physics_hz
+            w.log.sample(w)
+            w.trainer.sample(w)
+            w.on_boundary(w)
+            w.step()
+
+        args = ["--neat", "--adaptive", "--until-minutes", "4000", "--stop-at-limit",
+                "--checkpoint", str(self.path)]
+        with patch("viewer.play", side_effect=simulate_close):
+            cli(args + ["--rabbits", "20", "--node-rate", "1"])
+        first = resume(self.path)
+        self.assertEqual(first.saved_run["summary"]["stop_reason"], "closed")
+        gallery = first.saved_run["gallery"]
+        self.assertEqual({r["minute"] for r in gallery.values()}, {0, 10})
+        self.assertTrue(any(r["hidden"] for r in gallery.values()))
+        with patch("viewer.play", side_effect=lambda w: w.step()):
+            cli(args + ["--resume"])
+        second = resume(self.path)
+        self.assertEqual(second.saved_run["gallery"], gallery)
+        self.assertGreater(second.tick, first.tick)
+        self.assertEqual(second.saved_run["csv"], first.saved_run["csv"])
+
     def setUp(self):
         import torch
         self.addCleanup(torch.set_num_threads, torch.get_num_threads())

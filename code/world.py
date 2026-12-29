@@ -282,6 +282,9 @@ class World:
         for _ in range(self.parts):
             self.sim.advance(1 / (self.parts * c.physics_hz), sense=False)
             self._interact()
+            if c.stop_at_limit and len(self.lives) >= c.rabbit_limit:
+                self.done = "rabbit_limit"
+                break
             if not self.lives:
                 self.done = "extinction"
                 break

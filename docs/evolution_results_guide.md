@@ -30,6 +30,26 @@ python main.py --evolve --headless --minutes 180 --seed 3 --checkpoint genome/ev
 - Write down how long each run took in real time. It is not saved in the checkpoint.
 - If you already have a trained population from such a run, you can start with step 3.
 
+### Optional extended training experiment
+
+From `code`, start one adaptive Transformer population with 30 rabbits, 8 foxes and 125 carrots.
+Every 30 simulated seconds, the recent mean population sets targets for foxes and carrots.
+The limits per adjustment are two foxes and ten carrots. See the adaptive schedule in `code/README.md`.
+The second command resumes after an interruption. Run only one process per checkpoint.
+
+```powershell
+python main.py --evolve --headless --adaptive --seed 1 --until-hours 3000 --rabbit-limit 200 --stop-at-limit --every 1800 --checkpoint genome/long/evolution_1.pt
+python main.py --evolve --headless --resume --until-hours 3000 --every 1800 --checkpoint genome/long/evolution_1.pt
+```
+
+- Training ends at 200 living rabbits or 3,000 simulated hours, whichever comes first. The checkpoint preserves both adaptive mode and the stop setting. At the population limit, the CSV includes a final sample even between minutes and the JSON records `stop_reason` as `rabbit_limit`.
+- The target includes time already saved. Press Ctrl+C once and wait for the process to exit. A crash can lose up to 1,800 simulated seconds.
+- On Windows, add `--keep-awake` to each command to request protection from idle sleep during training. The screen may turn off. Closing the lid or selecting Sleep can still suspend the run.
+- The terminal prints one row every ten simulated minutes. Elapsed simulation time and average lifespan are in minutes. Births, rescued rabbits and captures are cumulative.
+- The main checkpoint contains the living networks, simulation and random states, settings, cumulative counters and minute history. Back up the directory, including any newer `.pt.pending` file. Git ignores it.
+- The CSV records the initial state and each full minute. Births, rescue children, captures, meals, decisions and time at the population limit are cumulative. The lifespan column covers the last 100 captures. The JSON has the current settings, counts and active session times accumulated across restarts. The live HTML includes every minute from the start of the extended run and updates every ten simulated minutes and at shutdown. Select any sample with the slider. Return to Latest to resume auto-refresh.
+- Additional checkpoints capture hour 3, the first whole second at or above 3 million decisions, and every 100 hours. Use `evolution_1_3M_decisions.pt` for a similar decision budget to RL. Treat the 3,000-hour result as a separate experiment. Keep different budgets in separate output folders when plotting and use independent seeds for repeated trials.
+
 ## 3. Test them on the same games as RL
 
 ```

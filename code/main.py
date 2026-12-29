@@ -63,6 +63,7 @@ class Config:
     mutation_std: float = 0.01
     rescue: bool = False
     adaptive: bool = False
+    stop_at_limit: bool = False
     RESCUE_THRESHOLD = 20
     RESCUE_SIZE = 5
     # Alternate 2/2/1 and 1/2/2 across consecutive five-child rescues.
@@ -221,6 +222,8 @@ def parse_args(argv=None):
     duration = p.add_mutually_exclusive_group()
     duration.add_argument("--minutes", type=float, help="Simulated minutes to run, added to saved time on resume")
     duration.add_argument("--seconds", type=float, help="Run duration in simulated seconds")
+    duration.add_argument("--until-hours", type=float, help="Absolute evolution target in simulated hours")
+    duration.add_argument("--until-minutes", type=float, help="Absolute evolution target in simulated minutes")
     p.add_argument("--rabbits", type=int)
     p.add_argument("--foxes", type=int)
     p.add_argument("--food", type=int)
@@ -246,6 +249,10 @@ def parse_args(argv=None):
     p.add_argument("--mutation-std", type=float, help="Noise for NEAT children (0.1) or Transformer founders and natural births (0.01)")
     p.add_argument("--temperature", type=float, help=f"Evolution turn sampling (default {EVOLUTION_TEMPERATURE}, 0 = argmax)")
     p.add_argument("--rabbit-limit", type=int)
+    p.add_argument("--stop-at-limit", action="store_true", default=None,
+                   help="Save and stop extended evolution at the first full population")
+    p.add_argument("--keep-awake", action="store_true",
+                   help="Ask Windows to prevent idle sleep during this --until-hours run")
     p.add_argument("--meals-per-birth", type=int)
     p.add_argument("--width", type=int)
     p.add_argument("--height", type=int)
@@ -255,11 +262,24 @@ def parse_args(argv=None):
     p.add_argument("--checkpoint", help="Snapshot (default code/genome/evolution.pt or code/genome/neat.pt)")
     p.add_argument("--every", type=int, help="Autosave interval in simulated seconds")
     args = vars(p.parse_args(argv))
+    target_minutes = args.pop("until_minutes")
+    if target_minutes is not None:
+        args["until_hours"] = target_minutes / 60
     minutes = args.pop("minutes")
     if minutes is not None:
         args["seconds"] = round(minutes * 60, 10)
     evolve = args.pop("evolve")
     neat = args.pop("neat") or args["learning"] == "neat"
+    if not args["keep_awake"]:
+        args.pop("keep_awake")
+    elif args["until_hours"] is None:
+        p.error("--keep-awake requires --until-hours or --until-minutes")
+    if args["stop_at_limit"] and args["until_hours"] is None:
+        p.error("--stop-at-limit requires --until-hours or --until-minutes")
+    if not (evolve or neat):
+        args.pop("stop_at_limit")
+        if args.pop("until_hours") is not None:
+            p.error("--until-hours and --until-minutes require --evolve or --neat")
     if neat and evolve:
         p.error("Choose either --neat or --evolve")
     if not neat and any(args[k] is not None for k in (*NEAT_RATES, "species_threshold")):

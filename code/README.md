@@ -4,6 +4,30 @@ Meadow Lab simulates rabbits, foxes and food on a grid of land and water. Animal
 
 ## Asexual NEAT
 
+### Extended adaptive run
+
+From `code`, use a new checkpoint name for each independent training.
+
+```powershell
+python main.py --neat --adaptive --seed 42 --until-minutes 4000 --rabbit-limit 200 --stop-at-limit --every 600 --speed 8 --keep-awake --checkpoint genome/long/neat_seed42.pt
+Start-Process ".\genome\long\neat_seed42.html"
+```
+
+The first command runs the viewer. Open the report in a second terminal.
+Click a rabbit to inspect its network and a neuron to filter connections. Space
+pauses the simulation and Esc saves and closes the window. To continue, replace
+`--seed 42` with `--resume`. Add `--headless` for maximum speed. The time target
+is absolute. Omit `--keep-awake` outside Windows.
+
+The checkpoint saves the living genomes, innovation registry, species, simulation
+state, random streams, training metrics and network history. The report includes
+all living rabbits plus the fitness leader and the rabbit with the most hidden
+nodes, when distinct, at minute zero and every ten minutes. CSV rows contain
+minute statistics. JSON contains settings and totals. The first occurrence of
+200 rabbits triggers a final save, including a partial minute if needed.
+
+### Short runs
+
 Run these commands from `code`. NumPy evaluates the networks, PyTorch saves and
 loads checkpoints, and pygame-ce displays the interactive viewer. With the project
 requirements and PyTorch installed, start a new run with one of the following commands.

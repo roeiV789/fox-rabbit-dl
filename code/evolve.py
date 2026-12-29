@@ -73,7 +73,7 @@ def replace_with_retry(source, target, delays=(0.02, 0.05, 0.1, 0.2, 0.4)):
     source.replace(target)
 
 
-def save(world, path):
+def save(world, path, *, archive=False):
     # At decision boundaries the next step recomputes sensory inputs. There
     # are no unfinished actions or retired networks to carry across the save.
     if world.in_interval or world.result is not None:
@@ -86,7 +86,7 @@ def save(world, path):
         fields = {k: v for k, v in vars(life).items() if k != "brain"}
         rabbits.append((motion(rabbit), fields, list(life.brain.history),
                         population[life.uid].state_dict()))
-    state = dict(version=3 if neat else 2, config=asdict(world.c), tick=world.tick, time=world.sim.time,
+    state = dict(version=3 if neat else 2, config=asdict(world.c), tick=world.tick, time=world.time,
                  next_uid=world.next_uid, rabbits=rabbits, food=world.sim.food,
                  foxes=[motion(f) for f in world.sim.foxes], respawns=list(world.respawns),
                  spawn_rng=world.spawn_rng.getstate(), food_rng=world.food_rng.getstate(),
@@ -100,6 +100,8 @@ def save(world, path):
         for key in (*NEAT_RATES, "species_threshold"):
             state["config"].pop(key)
         state.update(turns=t.turn_rng.get_state(), mutations=t.generator.get_state(), intervals=t.intervals)
+    if getattr(world, "long_run", None):
+        state["long_run"] = world.long_run.snapshot(world)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -118,6 +120,9 @@ def save(world, path):
                 pending.unlink()
             except PermissionError:
                 pass  # Resume ignores an older pending file.
+    if "long_run" in state and not archive:
+        from long_evolution import export
+        export(path, state)
 
 
 def reconfigure(world, settings):
@@ -125,7 +130,7 @@ def reconfigure(world, settings):
     from math import dist
     from random import Random
 
-    allowed = {"adaptive", "foxes", "food", "mutation_std", "rabbit_limit", "temperature"}
+    allowed = {"adaptive", "foxes", "food", "mutation_std", "rabbit_limit", "temperature", "stop_at_limit"}
     if world.c.learning == "neat":
         allowed.update(NEAT_RATES)
     unknown = settings.keys() - allowed
@@ -183,13 +188,17 @@ def reconfigure(world, settings):
     sim.update_inputs()
 
 
-def resume(path, *, neat=None, **settings):
+def latest_checkpoint(path):
     path = Path(path)
     pending = pending_path(path)
     if pending.exists() and (not path.exists() or pending.stat().st_mtime_ns > path.stat().st_mtime_ns):
         print(f"Recovering latest checkpoint from {pending}", flush=True)
         path = pending
-    state = torch.load(path, map_location="cpu", weights_only=True)
+    return path
+
+
+def resume(path, *, neat=None, **settings):
+    state = torch.load(latest_checkpoint(path), map_location="cpu", weights_only=True)
     if state.get("version") not in (1, 2, 3):
         raise ValueError("Expected an evolution checkpoint, version 1, 2 or 3")
     c = Config(**state["config"])
@@ -209,6 +218,7 @@ def resume(path, *, neat=None, **settings):
     world.c = t.c = c
     world.log.initial = c.rabbits
     world.tick = state["tick"]
+    world.saved_run = state.get("long_run", {})
     world.sim.time = state["time"]
     world.lives.clear()
     if is_neat:
@@ -279,12 +289,12 @@ def chart(world, path, *, retry=True):
     from evolution_report import render
     html = render(world)
     tmp = path.with_suffix(".html.tmp")
-    tmp.write_text(html, encoding="utf8")
+    tmp.write_text(html, encoding="utf8", newline="")
     replace_with_retry(tmp, path, delays=(0.01, 0.03) if retry else ())
 
 
 def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None, every=None,
-                  headless=False, speed=None, **settings):
+                  headless=False, speed=None, until_hours=None, keep_awake=False, **settings):
     from math import isfinite
 
     filename = "neat.pt" if neat else "evolution.pt"
@@ -292,8 +302,13 @@ def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None
     report = path.with_suffix(".html")
     if path.suffix.lower() != ".pt":
         raise ValueError("Use a .pt checkpoint path")
+    if until_hours is not None:
+        if seconds is not None:
+            raise ValueError("Choose a duration or an absolute time target")
+        seconds = round(until_hours * 3600, 8)
     seconds = Config.seconds if seconds is None else seconds
-    every = 10 if every is None else every
+    if every is None:
+        every = 1800 if until_hours is not None else 10
     if every < 1 or seconds < 1 or not float(seconds).is_integer():
         raise ValueError("Use positive whole seconds and save intervals")
     if speed is not None and (not isfinite(speed) or speed <= 0):
@@ -301,6 +316,8 @@ def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None
     torch.set_num_threads(1)
     if resume_run:
         world = resume(path, neat=neat, **settings)
+        if world.saved_run and until_hours is None:
+            raise ValueError("Continue with --until-minutes or --until-hours and the total time target")
     else:
         if path.exists() or pending_path(path).exists():
             raise ValueError(f"{path} exists. Use --resume or a different --checkpoint")
@@ -308,15 +325,27 @@ def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None
     world.c = world.trainer.c = replace(world.c, graphics=not headless, speed=speed or world.c.speed)
     validate(world.c)
     hz = world.c.physics_hz
-    world.limit = world.tick + int(seconds) * hz
-    print(f"Starting at {world.time:g}s | {world.time / 60:.2f} min | {path.resolve()} | {report.resolve()}", flush=True)
-
+    if until_hours is not None:
+        from long_evolution import LongRun, prevent_idle_sleep, stop_at_boundary
+        world.limit = int(seconds) * hz
+        if world.tick >= world.limit:
+            print(f"Target already reached at {world.time / 60:g} min.")
+            return
+        world.c = world.trainer.c = replace(world.c, seconds=int(seconds))
+        world.long_run = LongRun(world, int(seconds), every, getattr(world, "saved_run", {}))
+        world.saved_run = {}
+        if world.c.stop_at_limit and len(world.lives) >= world.c.rabbit_limit:
+            world.done = "rabbit_limit"
+    else:
+        world.limit = world.tick + int(seconds) * hz
     report_failures = 0
+    if until_hours is None:
+        print(f"Checkpoint {path.resolve()} | Report {report.resolve()}", flush=True)
 
-    mutation = (f"Asexual NEAT | mutation std {world.c.mutation_std}" if neat else
-                f"natural mutation std {world.c.mutation_std} | rescue std {sorted(set(world.c.RESCUE_MUTATIONS))}")
-    print(f"Adaptive {world.c.adaptive} | Foxes {world.c.foxes} | carrots {world.c.food} | "
-          f"{mutation} | temperature {world.c.temperature} | limit {world.c.rabbit_limit}")
+        mutation = (f"Asexual NEAT | mutation std {world.c.mutation_std}" if neat else
+                    f"natural mutation std {world.c.mutation_std} | rescue std {sorted(set(world.c.RESCUE_MUTATIONS))}")
+        print(f"Adaptive {world.c.adaptive} | Foxes {world.c.foxes} | carrots {world.c.food} | "
+              f"{mutation} | temperature {world.c.temperature} | limit {world.c.rabbit_limit}")
 
     def update_report(w):
         # The browser may briefly lock the HTML during automatic refresh.
@@ -341,7 +370,8 @@ def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None
         log = w.log
         mean = f"{log.life_curve[-1][1]:.2f}s" if log.life_curve else "--"
         extra = f" | species {len(w.trainer.species.representatives)}" if neat else ""
-        print(f"{w.time:g}s | {w.time / 60:.2f} min | alive {len(w.lives)} | births {log.births} | "
+        timing = f"{w.time:g}s | {w.time / 60:.2f} min"
+        print(f"{timing} | alive {len(w.lives)} | births {log.births} | "
               f"rescued {log.rescue_births} | caught {log.caught} | avg lifespan {mean} | "
               f"foxes {w.c.foxes} | food {w.c.food}{extra}",
               flush=True)
@@ -350,8 +380,26 @@ def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None
 
     def boundary(w):
         nonlocal next_report
-        if w.c.adaptive and w.tick % (30 * hz) == 0:
+        if until_hours is not None:
+            if w.tick % hz and not w.done:
+                return
+            if stopping() and not w.done:
+                w.done = "stopped"
+        if w.c.adaptive and w.done != "rabbit_limit" and w.tick % (30 * hz) == 0:
             adapt(w)
+        if until_hours is not None:
+            milestones = w.long_run.advance(w)
+            for milestone in milestones:
+                archive = path.with_name(f"{path.stem}_{milestone}.pt")
+                save(w, archive, archive=True)
+            if w.done or milestones or w.tick % (every * hz) == 0:
+                save(w, path)
+            due = w.tick % (600 * hz) == 0
+            if due:
+                print(w.long_run.status(w), flush=True)
+            if due or w.done or (neat and not headless and w.tick % (60 * hz) == 0):
+                update_report(w)
+            return
         if w.done or w.tick % (every * hz) == 0:
             save(w, path)
         # Full histories can be large. In accelerated runs a browser refresh
@@ -365,22 +413,31 @@ def run_evolution(*, neat=False, checkpoint=None, resume_run=False, seconds=None
     world.on_boundary = boundary
     save(world, path)
     update_report(world)
-    print_status(world)
-    if headless:
-        while not world.done:
-            world.step()
-    else:
+    def run():
+        if headless:
+            while not world.done:
+                world.step()
+            return
         from viewer import play
-
         play(world)
         if not world.done:
             # Complete the open action before persisting a manual close.
             while world.in_interval:
                 world.step()
             if not world.done:
+                if until_hours is not None:
+                    world.done = "closed"
                 save(world, path)
                 update_report(world)
-                print_status(world)
+                if until_hours is None:
+                    print_status(world)
+
+    if until_hours is None:
+        print_status(world)
+        run()
+    elif not world.done:
+        with prevent_idle_sleep(keep_awake), stop_at_boundary() as stopping:
+            run()
 
 
 if __name__ == "__main__":

@@ -49,6 +49,9 @@ class View:
         self.scale = c.speed
         self.grid_on = c.show_grid
         self.selected = None
+        self.network_rect = None
+        self.network_nodes = {}
+        self.focus_node = None
         self.icons = Sprites()
         self.rows, self.cols = world.grid.shape[:2]
         factor = min(c.tile_size, 1800 / self.cols, 920 / self.rows)
@@ -148,6 +151,15 @@ class View:
                 self.command(key)
                 return
         if self.field.collidepoint(pos):
+            if self.network_rect and self.network_rect.collidepoint(pos):
+                if pos[0] >= self.network_rect.right - 64 and pos[1] <= self.network_rect.top + 42:
+                    self.selected = self.network_rect = self.focus_node = None
+                else:
+                    node = min(self.network_nodes, key=lambda n: math.dist(pos, self.network_nodes[n]))
+                    self.focus_node = (node if node != self.focus_node and
+                                       math.dist(pos, self.network_nodes[node]) <= 12 else None)
+                return
+            self.focus_node = None
             if (
                 self.selected
                 and self.field.bottom - 82 <= pos[1] <= self.field.bottom - 20
@@ -163,6 +175,64 @@ class View:
             self.selected = (
                 target if target and distance(target) < max(15, self.ppu * 1.6) else None
             )
+
+    def draw_network(self, rabbit):
+        """Lay out the selected rabbit's real, enabled NEAT connections."""
+        from animals import RABBIT_TURNS
+        from neat_genome import INPUTS, OUTPUTS
+        from neat_report import INPUT_LABELS
+        from neat_species import fitness
+
+        life = self.w.lives[rabbit]
+        trainer = self.w.trainer
+        genome = trainer.genomes[life.uid]
+        hidden = genome.hidden_order()
+        layers = [list(INPUTS)]
+        depth = dict.fromkeys(INPUTS, 0)
+        for node in hidden:
+            d = 1 + max((depth[g.source] for g in genome.genes.values() if g.target == node), default=0)
+            depth[node] = d
+            if d == len(layers):
+                layers.append([])
+            layers[d].append(node)
+        layers.append(list(OUTPUTS))
+        width = min(810, self.field.width // 2 - 24)
+        height = min(self.field.height - 108, max(470, 110 + 22 * max(map(len, layers))))
+        x = 18 if self.point(rabbit.position)[0] >= self.field.centerx else self.field.right - width - 18
+        rect = self.network_rect = pg.Rect(x, self.field.top + 12, width, height)
+        canvas = self.canvas
+        box(canvas, rect, PAPER, 15)
+        box(canvas, rect, INK, 15, 2)
+        label(canvas, f"NEAT    /    Rabbit #{life.uid}    /    Species {trainer.species.members[life.uid]}",
+              x + 18, rect.y + 22, 18, INK, True)
+        label(canvas, "Close", rect.right - 55, rect.y + 22, 14, GREEN, True)
+        active = [g for g in genome.genes.values() if g.enabled]
+        label(canvas, f"Gen {life.generation}    ·    Fitness {fitness(life, self.w.time):.2f}    ·    "
+              f"{len(hidden)} hidden    ·    {len(active)} active connections", x+18, rect.y+47, 15, MUTED)
+        pos = self.network_nodes = {}
+        for i, layer in enumerate(layers):
+            for j, node in enumerate(layer):
+                pos[node] = (round(x + 146 + (width-225)*i/(len(layers)-1)),
+                             round(rect.y + 59 + (height-98)*(j+0.5)/len(layer)))
+        for g in active:
+            if self.focus_node is not None and self.focus_node not in (g.source, g.target):
+                continue
+            prominent = self.focus_node is not None or g.source not in INPUTS or g.target not in OUTPUTS
+            color = ("#08745e" if prominent else "#a4c9ba") if g.weight >= 0 else (
+                "#cc5426" if prominent else "#edc4b0")
+            pg.draw.line(canvas, color, pos[g.source], pos[g.target], min(5, 1 + int(abs(g.weight)*2)))
+        for node, (nx, ny) in pos.items():
+            color = "#6947a4"
+            if node in INPUTS:
+                color = "#08745e"
+                label(canvas, INPUT_LABELS[node], x+18, ny, 14)
+            elif node in OUTPUTS:
+                color = "#275fba"
+                label(canvas, f"{RABBIT_TURNS[node-OUTPUTS.start]}°", nx+15, ny, 14)
+            pg.draw.circle(canvas, INK if self.focus_node == node else PAPER, (nx, ny), 10)
+            pg.draw.circle(canvas, color, (nx, ny), 7)
+        label(canvas, "Green +    Orange −    Purple hidden    ·    Click a node to filter links",
+              x+18, rect.bottom-19, 14, MUTED)
 
     def inspect(self):
         """Compute live bearings on demand, without mutating the last policy input."""
@@ -207,6 +277,7 @@ class View:
 
     def draw_animals(self):
         canvas = self.canvas
+        self.network_rect = None
         canvas.set_clip(self.field)
         canvas.blit(self.background, self.field)
         targets = self.inspect()
@@ -254,6 +325,8 @@ class View:
                 )
                 label(canvas, reading, x, rect.y + 43, 14, PAPER)
             label(canvas, "Click to clear", rect.right - 116, rect.centery, 13, PALE)
+            if rabbit and self.w.c.learning == "neat":
+                self.draw_network(a)
         canvas.set_clip(None)
 
     def header(self, mouse):
