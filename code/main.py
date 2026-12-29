@@ -134,8 +134,12 @@ def validate(c):
     ):
         if getattr(c, key) < 0:
             raise ValueError(f"{key} must be nonnegative")
-    if c.adaptive and (not c.rescue or c.width * c.height < max(c.foxes, ADAPTIVE_MAX_FOXES) + max(c.food, 150) + 1):
-        raise ValueError("Adaptive evolution requires sufficient space for foxes and food")
+    if c.adaptive:
+        frozen = c.learning == "none" and c.rabbit_brain == "neural"
+        if not (c.rescue or frozen):
+            raise ValueError("Adaptive difficulty requires evolution or frozen neural policies")
+        if c.width * c.height < max(c.foxes, ADAPTIVE_MAX_FOXES) + max(c.food, 150) + 1:
+            raise ValueError("Adaptive evolution requires sufficient space for foxes and food")
     if c.temperature < 0 or (c.temperature and not c.rescue):
         raise ValueError("Use a nonnegative --temperature with --evolve or --neat")
     if c.rescue and (c.learning not in ("evolution", "neat") or c.rabbits < 4 or c.rabbit_limit < c.RESCUE_THRESHOLD + c.RESCUE_SIZE):

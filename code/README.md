@@ -2,6 +2,34 @@
 
 Meadow Lab simulates rabbits, foxes and food on a grid of land and water. Animals move continuously between cells. [main.py](main.py) is the entry point for both interactive and headless runs.
 
+## Mixed island simulation
+
+From `code`, run `python mixed.py` to open a random island. Use `--seed 42`
+to repeat a map and founder draw, `--speed 4` to accelerate the viewer, or
+`--headless` for a run without graphics. Each game lasts up to 30 simulated
+minutes by default. Change it with `--minutes`. Esc ends the game and saves results.
+
+| Color | Group | 40 starting policies |
+|---|---|---|
+| Blue | RL | The three validation-selected models from the −1 penalty runs, split 14/13/13 with seeded ordering |
+| White | Neuroevolution | 40 distinct rabbits sampled from the final seed-42 Transformer population |
+| Pink | NEAT | 40 distinct rabbits sampled from the final seed-42 NEAT population |
+
+Teams are shuffled across starting positions. Every rabbit picks its highest scoring
+turn. After three carrots a child inherits its parent's exact policy and starts
+with fresh observations. There is no rescue, mutation or training. The shared
+`--rabbit-limit` defaults to 200. At capacity, births are blocked until a slot
+opens. The game continues if a team dies out. Foxes and carrots adapt to the
+combined population every 30 simulated seconds. Click a rabbit for its source
+policy and, for NEAT, its network.
+
+Each run saves its seed, map, settings, events and lifetime records under
+`code/runs/mixed/`. Follow `teams.csv` for population, cumulative births and
+captures per group, and `team_summary.json` for final counts. Join `policies.csv`
+to `rabbits.csv` by rabbit ID for individual outcomes. Policy sources refer to
+RL training seeds or saved evolutionary rabbit IDs. This shared ecosystem measures
+competition on a new terrain, a different experiment from isolated fixed-world tests.
+
 ## Asexual NEAT
 
 ### Extended adaptive run

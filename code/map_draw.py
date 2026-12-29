@@ -184,19 +184,31 @@ _ART = {
 }
 
 
-def _sprite(kind):
+TEAM_COLORS = {
+    "RL": ("#2584ff", "#1745ad"),
+    "Neuroevolution": ("#fffdf3", "#c6c4d0"),
+    "NEAT": ("#f131a6", "#a20e69"),
+}
+
+
+def _sprite(kind, team=None):
     rows = _ART[kind]
+    palette = _PALETTE
+    if team:
+        body, shadow = TEAM_COLORS[team]
+        palette = dict(_PALETTE, w=body, s=shadow)
     image = pg.Surface((max(map(len, rows)), len(rows)), pg.SRCALPHA)
     for y, row in enumerate(rows):
         for x, color in enumerate(row):
             if color != " ":
-                image.set_at((x, y), _PALETTE[color])
+                image.set_at((x, y), palette[color])
     return image
 
 
 class Sprites:
     def __init__(self):
         self.originals = {key: _sprite(key) for key in _ART}
+        self.originals.update({team: _sprite("rabbit", team) for team in TEAM_COLORS})
         self.cache = {}
 
     def get(self, kind, height, left=False):

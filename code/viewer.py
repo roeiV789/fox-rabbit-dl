@@ -8,7 +8,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame as pg
 
 from animals import Rabbit
-from map_draw import Sprites, render_map
+from map_draw import Sprites, TEAM_COLORS, render_map
 from simulation import nearest
 
 INK = "#163931"
@@ -44,6 +44,7 @@ def clock_text(t):
 class View:
     def __init__(self, world):
         self.w = world
+        self.teams = getattr(world, "teams", None)
         c = world.c
         self.paused = c.start_paused
         self.scale = c.speed
@@ -185,7 +186,13 @@ class View:
 
         life = self.w.lives[rabbit]
         trainer = self.w.trainer
-        genome = trainer.genomes[life.uid]
+        if self.teams:
+            source = self.teams.sources[life.uid]
+            genome = self.teams.neat_genomes[source]
+            species = self.teams.species_ids[source]
+        else:
+            genome = trainer.genomes[life.uid]
+            species = trainer.species.members[life.uid]
         hidden = genome.hidden_order()
         layers = [list(INPUTS)]
         depth = dict.fromkeys(INPUTS, 0)
@@ -203,7 +210,7 @@ class View:
         canvas = self.canvas
         box(canvas, rect, PAPER, 15)
         box(canvas, rect, INK, 15, 2)
-        label(canvas, f"NEAT    /    Rabbit #{life.uid}    /    Species {trainer.species.members[life.uid]}",
+        label(canvas, f"NEAT    /    Rabbit #{life.uid}    /    Species {species}",
               x + 18, rect.y + 22, 18, INK, True)
         label(canvas, "Close", rect.right - 55, rect.y + 22, 14, GREEN, True)
         active = [g for g in genome.genes.values() if g.enabled]
@@ -290,7 +297,11 @@ class View:
             rabbit = isinstance(animal, Rabbit)
             height = max(1, round(self.ppu * (2.25 if rabbit else 2.5)))
             left = 90 < animal.heading_deg < 270
-            sprite = self.icons.get("rabbit" if rabbit else "fox", height, left)
+            kind = "rabbit" if rabbit else "fox"
+            if self.teams and rabbit:
+                kind = self.teams.sources[self.w.lives[animal].uid][0]
+                height = max(height, 13)
+            sprite = self.icons.get(kind, height, left)
             phase = self.w.time * 11 + (
                 self.w.lives[animal].uid if rabbit else self.w.fox_ids[animal]
             )
@@ -304,17 +315,17 @@ class View:
             a = self.selected
             rabbit = isinstance(a, Rabbit)
             text = f"Rabbit #{self.w.lives[a].uid}" if rabbit else f"Fox #{self.w.fox_ids[a]}"
+            detail = f"{a.speed:.2f} cells/s   ·   {a.heading_deg:.0f}°"
+            team = None
+            if self.teams and rabbit:
+                uid = self.w.lives[a].uid
+                team, source = self.teams.sources[uid]
+                text = f"{team} #{uid}"
+                detail = f"RL seed {source}" if team == "RL" else f"Source rabbit #{source}"
             rect = pg.Rect(25, self.field.bottom - 82, 360 + 176 * len(targets), 62)
             box(canvas, rect, INK, 12)
             label(canvas, text, 43, rect.y + 20, 16, PAPER, True)
-            label(
-                canvas,
-                f"{a.speed:.2f} cells/s   ·   {a.heading_deg:.0f}°",
-                43,
-                rect.y + 43,
-                13,
-                PALE,
-            )
+            label(canvas, detail, 43, rect.y + 43, 13, PALE)
             for i, (name, t, color) in enumerate(targets):
                 x = 230 + i * 176
                 label(canvas, name, x, rect.y + 19, 14, color, True)
@@ -325,7 +336,7 @@ class View:
                 )
                 label(canvas, reading, x, rect.y + 43, 14, PAPER)
             label(canvas, "Click to clear", rect.right - 116, rect.centery, 13, PALE)
-            if rabbit and self.w.c.learning == "neat":
+            if rabbit and (self.w.c.learning == "neat" or team == "NEAT"):
                 self.draw_network(a)
         canvas.set_clip(None)
 
@@ -348,15 +359,13 @@ class View:
             c.fill("#b3dc74", (x, y, 6, 6))
         label(c, "Meadow Lab", 86, 31, 24, INK, True)
         label(c, f"{w.title[:18]}   /   Seed {w.c.seed}", 87, 56, 13, MUTED)
-        start = round(width * 0.26)
-        spacing = round(width * 0.132)
-        for i, (kind, title, value) in enumerate(
-            (
-                ("rabbit", "Rabbits", len(w.sim.rabbits)),
-                ("fox", "Foxes", len(w.sim.foxes)),
-                ("food", "Carrots", len(w.sim.food)),
-            )
-        ):
+        stats = [("rabbit", "All rabbits" if self.teams else "Rabbits", len(w.sim.rabbits)),
+                 ("fox", "Foxes", len(w.sim.foxes)), ("food", "Carrots", len(w.sim.food))]
+        if self.teams:
+            stats = [(team, team, self.teams.alive[team]) for team in TEAM_COLORS] + stats
+        start = 300 if self.teams else round(width * 0.26)
+        spacing = (width - 367 - start) // len(stats) if self.teams else round(width * 0.132)
+        for i, (kind, title, value) in enumerate(stats):
             x = start + i * spacing
             icon = self.icons.get(kind, 26 if i == 1 else 29)
             c.blit(icon, icon.get_rect(center=(x + 15, 41)))
@@ -430,6 +439,9 @@ class View:
                 )
         label(c, "Grid", r.left + 49, r.centery, 15, INK, True)
         mode = f"Rabbits  {w.c.rabbit_brain}     /     Foxes  {w.c.fox_brain}     /     Learning  {w.c.learning}"
+        if self.teams:
+            mode = "Frozen networks    /    " + "     ·     ".join(
+                f"{g}   +{self.teams.births[g]} born   −{self.teams.caught[g]} caught" for g in TEAM_COLORS)
         label(c, mode, 26, top + 84, 13, MUTED)
         help_text = "Click to inspect     ·     Scroll to zoom     ·     Drag to pan     ·     0  Fit     ·     R  Restart"
         if w.on_boundary:
